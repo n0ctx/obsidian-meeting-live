@@ -45,6 +45,8 @@ export interface AsrUpdate {
 export interface AsrConnection {
   /** Audio is 16 kHz mono PCM16. `last` marks the end of the stream; a final `onResult(…, true)` must follow. */
   sendAudio(pcm: Int16Array, last: boolean): void
+  /** Replaces the hotwords of the running stream. Absent where a service takes them only when the stream opens. */
+  setHotwords?(words: string[]): void
   close(): void
 }
 

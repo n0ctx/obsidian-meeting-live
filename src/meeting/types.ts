@@ -1,3 +1,4 @@
+import type { Correction } from "../asr/corrections.ts"
 import { tr, uiLang, type Lang } from "../i18n/index.ts"
 
 export type MeetingStatus = "idle" | "recording" | "paused" | "stopping" | "ended" | "interrupted"
@@ -131,6 +132,10 @@ export interface MeetingMeta {
   collapsed?: boolean
   /** The recognized text of each line the model changed, by block id, as it was before the first change; restored on request. */
   recognized?: Record<string, string>
+  /** The recognized text of each line the user edited, by block id. The model leaves these lines alone, and restoring does not touch them. */
+  edited?: Record<string, string>
+  /** Misheard words the user chose to have corrected throughout the meeting while editing its transcript. */
+  learned?: Correction[]
   usage?: Partial<Record<UsageKind, UsageTotals>>
 }
 

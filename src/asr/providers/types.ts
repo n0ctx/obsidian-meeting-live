@@ -41,8 +41,8 @@ export interface ProviderEnv {
   /** The account the service runs for: its key and the service's own settings. */
   account: Account
   /**
-   * The meeting's speech context, read when the recognizer is resolved and fixed for the run. Only services with the `context`
-   * capability read it. Absent for checks that run outside a meeting (the settings page, key checks); such a resolve uses the typed
+   * The meeting's speech context, read when the recognizer is resolved. Services without the `context` capability read only its hotwords,
+   * which for them are the typed ones and the words remembered from edits of the transcript. Absent for checks that run outside a meeting (the settings page, key checks); such a resolve uses the typed
    * hotwords. A caller passes the typed hotwords alone when the user declined to send the note's words and the scene.
    */
   context?: () => AsrContext | undefined

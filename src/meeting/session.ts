@@ -5,6 +5,7 @@ import { AsrResampler } from "../audio/pcm.ts"
 import { SegmentRecorder, opusSupported, repairSegment } from "../audio/recorder.ts"
 import { addsToTyped, asrContextFor, type AsrContext } from "../asr/context.ts"
 import { applyCorrections, correctionTables, type Correction } from "../asr/corrections.ts"
+import { learnCorrections } from "../asr/learn.ts"
 import type { ResolvedLive } from "../asr/providers/registry.ts"
 import { extractVocabulary, type NoteVocabulary } from "../asr/vocabulary.ts"
 import type { AsrConnect } from "../asr/contract.ts"
@@ -37,6 +38,8 @@ export interface SessionEnv {
    * is resolved, so a retry through another host sends only the typed hotwords until that host is agreed to.
    */
   asrContextConsented: () => boolean
+  /** Whether the user has agreed to live audio going where it would go as configured now; the settings may have changed since the run began. */
+  asrConsented: () => boolean
   llm: () => LlmClient
   /**
    * Whether the user has agreed to send text to the model service as it is configured now. The host may have changed since the
@@ -46,6 +49,16 @@ export interface SessionEnv {
   /** Ensures only one meeting records at a time; returns an error message if blocked. */
   claim: (session: MeetingSession) => string | undefined
   release: (session: MeetingSession) => void
+}
+
+/** What remembering a correction did. */
+export interface Remembered {
+  /** Sentences already written that were corrected. */
+  changed: number
+  /** When the recognizer starts to favour the corrected words: from the next sentences on, when it next connects, or not at all. */
+  recognizer: "now" | "next" | "never"
+  /** Forgets the correction and gives the sentences it changed their text back. */
+  undo: () => void
 }
 
 export type SaveState = "saved" | "saving" | "error"
@@ -422,9 +435,15 @@ export class MeetingSession extends Events {
       })
   }
 
-  /** What the recognizer is told for this meeting: the typed hotwords, and the note's names and the scene when the user agreed. */
+  /** What the recognizer is told for this meeting: the remembered words, the typed hotwords, and the note's names and the scene when the user agreed. */
   asrContext(): AsrContext {
-    return asrContextFor(this.env.settings(), this.vocabulary, this.env.asrContextConsented())
+    return this.contextWith(this.env.asrContextConsented())
+  }
+
+  private contextWith(note: boolean): AsrContext {
+    // The latest first: the front of the list counts most.
+    const learned = (this.meta.learned ?? []).map((pair) => pair.to).reverse()
+    return asrContextFor(this.env.settings(), this.vocabulary, note, learned)
   }
 
   /** The note's names and pairs. A note that cannot be read leaves what was read before (none at first): recording goes on regardless. */
@@ -438,9 +457,9 @@ export class MeetingSession extends Events {
     }
   }
 
-  /** The settings' table, then this meeting's own pairs. */
+  /** The settings' table, then this meeting's own pairs: the note's, and those remembered from edits. */
   private correctionTables(): Correction[][] {
-    return correctionTables(this.env.settings().corrections, this.vocabulary?.corrections ?? [])
+    return correctionTables(this.env.settings().corrections, this.vocabulary?.corrections ?? [], this.meta.learned)
   }
 
   /** While the meeting is live, an edit of its note is read once the typing settles: new names for the next run, new pairs at once. */
@@ -509,14 +528,15 @@ export class MeetingSession extends Events {
 
   /**
    * Gives sentences new text and rewrites their transcript lines in place: only the text changes, the time link (which may point at a
-   * summary anchor by now), the speaker and the block id stay. The number of sentences changed.
+   * summary anchor by now), the speaker and the block id stay. The model never changes a line the user edited. The number of sentences changed.
    */
   private async retext(edit: (text: string, u: Utterance) => string, byModel = false): Promise<number> {
     const changed = new Map<string, string>()
     for (const u of this.utterances) {
+      const id = blockId(u)
+      if (byModel && this.meta.edited?.[id] !== undefined) continue
       const text = edit(u.text, u)
       if (text === u.text) continue
-      const id = blockId(u)
       // The text as recognized is kept the first time the model changes a line; later changes keep that first version.
       if (byModel) {
         const recognized = (this.meta.recognized ??= {})
@@ -535,6 +555,66 @@ export class MeetingSession extends Events {
       if (next !== current) await this.env.store.write(path, next)
     })
     return changed.size
+  }
+
+  // ---------------------------------------------------------------- editing
+
+  /**
+   * Gives a sentence the text the user typed over `shown`, the text the edit began with (the model may have tidied the line meanwhile;
+   * the user's text wins). An empty text changes nothing: summaries cite the line. Returns the misheard words the edit corrected, for
+   * the user to say whether they hold for the whole meeting.
+   */
+  editUtterance(u: Utterance, typed: string, shown: string = u.text): Correction[] {
+    const text = typed.replace(/\s+/g, " ").trim()
+    if (!text || text === shown) return []
+    const id = blockId(u)
+    const recognized = { ...this.meta.recognized }
+    this.meta.edited = { ...this.meta.edited, [id]: this.meta.edited?.[id] ?? recognized[id] ?? u.text }
+    // The line is the user's now, so restoring what the model changed must not take the edit away.
+    delete recognized[id]
+    this.meta.recognized = Object.keys(recognized).length ? recognized : undefined
+    this.markDirty()
+    void this.retext((old, x) => (x === u ? text : old))
+    return learnCorrections(shown, text)
+  }
+
+  /** Corrects these words in the whole transcript and in every sentence to come, and has the recognizer favour the right ones. */
+  rememberCorrections(pairs: Correction[]): Remembered {
+    const before = this.meta.learned
+    // A new pair replaces an earlier one for the same word, and its own reverse, which would undo it.
+    const kept = (before ?? []).filter((old) => !pairs.some((p) => p.from === old.from || (p.from === old.to && p.to === old.from)))
+    this.meta.learned = [...kept, ...pairs]
+    const changed = new Map<Utterance, { from: string; to: string }>()
+    const tables = correctionTables("", pairs)
+    void this.retext((text, u) => {
+      const next = applyCorrections(text, tables)
+      if (next !== text) changed.set(u, { from: text, to: next })
+      return next
+    })
+    this.markDirty()
+    const recognizer = this.retuneAsr()
+    const undo = () => {
+      this.meta.learned = before
+      // A line edited again since keeps its newer text.
+      void this.retext((text, u) => (changed.get(u)?.to === text ? changed.get(u)!.from : text))
+      this.markDirty()
+      this.retuneAsr()
+    }
+    return { changed: changed.size, recognizer, undo }
+  }
+
+  /**
+   * Gives the running recognizer the hotwords as they are now. One that labels speakers is not reopened for it: the labels would start
+   * over in the middle of the meeting, so it gets the words when it next connects (a resume, a dropped connection).
+   */
+  private retuneAsr(): Remembered["recognizer"] {
+    const run = this.asrRun
+    if (!this.isLive || !run?.connect || !run.hotwords) return "never"
+    if (this.meta.status !== "recording" || !this.asr) return "next"
+    const resolved = this.env.asr(() => this.asrContext())
+    // Another service or address chosen during the meeting applies to the next run, as any change of settings does.
+    if (!resolved.connect || resolved.id !== run.id || !this.env.asrConsented()) return "next"
+    return this.asr.retune(this.watchActivity(resolved.connect), this.asrContext().hotwords, !resolved.speakers) ? "now" : "next"
   }
 
   // ---------------------------------------------------------------- transcript
@@ -664,7 +744,7 @@ export class MeetingSession extends Events {
     // Read afresh rather than trust the watcher: Obsidian in the background throttles its timers, so a name written a moment ago
     // may not have been picked up yet.
     this.vocabulary = await this.readVocabulary()
-    const terms = correctionTerms(asrContextFor(this.env.settings(), this.vocabulary, true), this.correctionTables())
+    const terms = correctionTerms(this.contextWith(true), this.correctionTables())
     if (mode === "names" && noTerms(terms)) {
       record.cleaned = 0
       return

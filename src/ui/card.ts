@@ -112,7 +112,7 @@ export class MeetingCard extends MarkdownRenderChild {
       this.renderCaption()
     })
     on("retext", () => {
-      this.transcript?.renderAll()
+      this.transcript?.refreshTexts()
       this.renderCaption()
     })
     on("interim", () => {
@@ -138,6 +138,7 @@ export class MeetingCard extends MarkdownRenderChild {
     for (const [source, ref] of this.refs) source.offref(ref)
     this.refs = []
     this.waveform?.stop()
+    this.transcript?.destroy()
     this.player?.destroy()
   }
 

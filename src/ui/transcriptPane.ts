@@ -1,12 +1,23 @@
 import { setIcon } from "obsidian"
 import { t } from "../i18n/index.ts"
 import { gapReason } from "../meeting/gap.ts"
+import type { Correction } from "../asr/corrections.ts"
 import type { MeetingSession } from "../meeting/session.ts"
 import { hasSpeakers, labelledText } from "../meeting/speakers.ts"
 import { formatClock, type TranscriptGap, type Utterance } from "../meeting/types.ts"
 import { speakerChip } from "./speakerChip.ts"
 
 const FOLLOW_THRESHOLD = 48
+/** How long the bar under an edited line stays: the offer to remember the correction, then what that did and the way back. */
+const REMEMBER_MS = 20_000
+
+/** The line being edited: its text gives way to a text area until the edit is saved or dropped. */
+interface LineEdit {
+  u: Utterance
+  shown: string
+  said: HTMLElement
+  area: HTMLTextAreaElement
+}
 
 export class TranscriptPane {
   readonly el: HTMLElement
@@ -22,6 +33,12 @@ export class TranscriptPane {
   private renderedGaps = 0
   private follow = true
   private playingRow: HTMLElement | undefined
+  /** The bar under the line edited last, while it has something to say. */
+  private remember: { u: Utterance; el: HTMLElement } | undefined
+  private rememberTimer: number | undefined
+  private edit: LineEdit | undefined
+  /** The list has to be drawn again, once the edit under way is over. */
+  private redrawDue = false
   onSeek: ((ms: number) => void) | undefined
 
   constructor(parent: HTMLElement, session: MeetingSession, actions: HTMLElement) {
@@ -48,13 +65,136 @@ export class TranscriptPane {
     })
     this.latestButton.addEventListener("click", () => this.scrollToEnd(true))
     this.list.addEventListener("click", (event) => {
-      const ts = (event.target as HTMLElement).closest<HTMLElement>(".ml-ts")
+      const target = event.target as HTMLElement
+      const ts = target.closest<HTMLElement>(".ml-ts")
       if (ts?.dataset.ms) this.onSeek?.(Number(ts.dataset.ms))
+      else if (target.closest(".ml-text") && !target.closest("textarea")) this.editAt(event)
     })
     this.renderAll()
   }
 
+  // ---------------------------------------------------------------- editing
+
+  /** A click on a line's text edits it, with the cursor where the click was. A click that ends a text selection does not. */
+  private editAt(event: MouseEvent): void {
+    const row = (event.target as HTMLElement).closest<HTMLElement>(".ml-line")
+    const said = row?.querySelector<HTMLElement>(".ml-said")
+    const u = this.session.utterances.find((x) => String(x.startMs) === row?.dataset.ms)
+    if (!said || !u || !activeDocument.getSelection()?.isCollapsed) return
+    const caret = activeDocument.caretPositionFromPoint?.(event.clientX, event.clientY)
+    const at = caret && said.contains(caret.offsetNode) ? caret.offset : u.text.length
+    this.startEdit(u, said, at)
+  }
+
+  private startEdit(u: Utterance, said: HTMLElement, at: number): void {
+    this.finishEdit(true)
+    this.clearRemember()
+    // The placeholder names the field for a screen reader; Obsidian would draw an aria-label as a tooltip over the next line.
+    const area = createEl("textarea", { cls: "ml-edit", attr: { rows: "1", spellcheck: "false", placeholder: t("transcript.edit", formatClock(u.startMs)) } })
+    area.value = u.text
+    this.edit = { u, shown: u.text, said, area }
+    const grow = () => {
+      area.setCssProps({ height: "auto" })
+      area.setCssProps({ height: `${area.scrollHeight}px` })
+    }
+    area.addEventListener("input", grow)
+    area.addEventListener("blur", () => this.finishEdit(true))
+    area.addEventListener("keydown", (event) => {
+      // Enter and Escape belong to the input method while it is composing.
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key !== "Enter" && event.key !== "Escape") return
+      event.preventDefault()
+      this.finishEdit(event.key === "Enter", true)
+    })
+    said.replaceWith(area)
+    grow()
+    area.focus({ preventScroll: true })
+    area.setSelectionRange(at, at)
+  }
+
+  /**
+   * Ends the edit under way, keeping what was typed when `save`. With `byKey` the next Enter lands on the offer to remember the
+   * correction; after a click elsewhere the focus stays where the user put it.
+   */
+  finishEdit(save: boolean, byKey = false): void {
+    const edit = this.edit
+    if (!edit) return
+    // Cleared first: taking the text area out of the page blurs it, which comes back here.
+    this.edit = undefined
+    const pairs = save ? this.session.editUtterance(edit.u, edit.area.value, edit.shown) : []
+    edit.said.setText(edit.u.text)
+    edit.area.replaceWith(edit.said)
+    if (this.redrawDue) this.renderAll()
+    else this.updateMeta()
+    if (pairs.length) this.offerRemember(edit.u, pairs, byKey)
+  }
+
+  private clearRemember(): void {
+    if (this.rememberTimer) window.clearTimeout(this.rememberTimer)
+    this.rememberTimer = undefined
+    this.remember?.el.remove()
+    this.remember = undefined
+  }
+
+  private showRemember(u: Utterance, text: string, label: string, hint: string | undefined, action: () => void): HTMLButtonElement {
+    this.clearRemember()
+    const el = createDiv({ cls: "ml-remember", attr: { role: "status" } })
+    this.remember = { u, el }
+    el.createSpan({ cls: "ml-remember-text", text })
+    const button = el.createEl("button", { cls: "ml-link", text: label, attr: hint ? { title: hint } : {} })
+    button.addEventListener("click", action)
+    const close = el.createEl("button", { cls: "ml-icon-btn", attr: { "aria-label": t("card.alert.dismiss") } })
+    setIcon(close, "x")
+    close.addEventListener("click", () => this.clearRemember())
+    this.rows.get(Math.round(u.startMs))?.after(el)
+    this.rememberTimer = window.setTimeout(() => this.clearRemember(), REMEMBER_MS)
+    this.stickToEnd(this.follow)
+    el.scrollIntoView({ block: "nearest" })
+    return button
+  }
+
+  private offerRemember(u: Utterance, pairs: Correction[], focus: boolean): void {
+    const words = pairs.map((p) => `${p.from} → ${p.to}`).join(t("transcript.remember.and"))
+    const button = this.showRemember(u, words, t("transcript.remember"), t("transcript.remember.hint"), () => {
+      const done = this.session.rememberCorrections(pairs)
+      const note = done.recognizer === "now" ? t("transcript.remembered.now") : done.recognizer === "next" ? t("transcript.remembered.next") : ""
+      this.showRemember(u, t("transcript.remembered", words, done.changed) + note, t("transcript.remember.undo"), undefined, () => {
+        done.undo()
+        this.clearRemember()
+      })
+    })
+    if (focus) button.focus({ preventScroll: true })
+  }
+
+  /** Saves the edit under way and stops the timer, before the card goes away. */
+  destroy(): void {
+    this.finishEdit(true)
+    this.clearRemember()
+  }
+
+  // ---------------------------------------------------------------- lines
+
+  /** Shows the sentences' present text in the rows already there, so neither the scroll position nor an edit under way is lost. */
+  refreshTexts(): void {
+    for (const u of this.session.utterances) {
+      const said = this.rows.get(Math.round(u.startMs))?.querySelector<HTMLElement>(".ml-said")
+      if (said && said.textContent !== u.text) said.setText(u.text)
+    }
+    this.updateMeta()
+    this.stickToEnd(this.follow)
+  }
+
+  /** Follows new text to the end of the list, but never scrolls away the line being edited or the bar under the line edited last. */
+  private stickToEnd(stick: boolean): void {
+    if (!stick || this.edit) return
+    const s = this.scroller
+    const bar = this.remember?.el
+    if (!bar?.isConnected || bar.offsetTop - s.offsetTop >= s.scrollHeight - s.clientHeight) this.scrollToEnd(false)
+  }
+
   renderAll(): void {
+    this.redrawDue = !!this.edit
+    if (this.edit) return
     this.list.empty()
     this.rows.clear()
     this.renderedGaps = 0
@@ -64,6 +204,7 @@ export class TranscriptPane {
       this.list.appendChild(this.row(u))
     }
     for (const gap of gaps) this.renderGap(gap)
+    if (this.remember) this.rows.get(Math.round(this.remember.u.startMs))?.after(this.remember.el)
     this.renderedGaps = this.session.meta.gaps.length
     this.renderInterim()
     this.updateMeta()
@@ -76,7 +217,7 @@ export class TranscriptPane {
     ts.dataset.ms = String(u.startMs)
     const text = row.createDiv({ cls: "ml-text" })
     if (u.speaker) speakerChip(text, u.speaker, this.session.noteLang)
-    text.appendText(u.text)
+    text.createSpan({ cls: "ml-said", text: u.text })
     row.dataset.ms = String(u.startMs)
     this.rows.set(Math.round(u.startMs), row)
     return row
@@ -98,7 +239,7 @@ export class TranscriptPane {
     if (next) this.list.insertBefore(row, next)
     else this.list.appendChild(row)
     this.updateMeta()
-    if (stick) this.scrollToEnd(false)
+    this.stickToEnd(stick)
   }
 
   gapsChanged(): void {
@@ -124,7 +265,7 @@ export class TranscriptPane {
       text.createSpan({ cls: "ml-caret" })
     }
     this.updateMeta()
-    if (stick) this.scrollToEnd(false)
+    this.stickToEnd(stick)
   }
 
   updateMeta(): void {

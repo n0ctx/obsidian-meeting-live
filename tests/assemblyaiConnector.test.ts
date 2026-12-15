@@ -160,8 +160,8 @@ test("settings: the key is all that is needed, the region picks the hosts for bo
   assert.deepEqual(destinations(settings).filter((d) => d.kind !== "llm").map((d) => [d.kind, d.host]), [["live", "streaming.assemblyai.com"], ["file", "api.assemblyai.com"]])
   account.options.region = "eu"
   assert.deepEqual(destinations(settings).filter((d) => d.kind !== "llm").map((d) => [d.kind, d.host]), [["live", "streaming.eu.assemblyai.com"], ["file", "api.eu.assemblyai.com"]])
-  assert.equal(assemblyAiConfig(secrets("k"), assemblyAiSettingsOf(account), "科创板，某某").endpoint, "wss://streaming.eu.assemblyai.com/v3/ws")
-  assert.deepEqual(assemblyAiConfig(secrets("k"), assemblyAiSettingsOf(account), "科创板，某某").keyterms, ["科创板", "某某"])
+  assert.equal(assemblyAiConfig(secrets("k"), assemblyAiSettingsOf(account), ["科创板", "某某"]).endpoint, "wss://streaming.eu.assemblyai.com/v3/ws")
+  assert.deepEqual(assemblyAiConfig(secrets("k"), assemblyAiSettingsOf(account), ["科创板", "某某"]).keyterms, ["科创板", "某某"])
   assert.deepEqual(assemblyAiFileConfig(secrets("k"), assemblyAiSettingsOf(account), "zh"), { baseUrl: "https://api.eu.assemblyai.com", apiKey: "k", language: "zh" })
   assert.match(assemblyAiConfigProblem({ ...config("wss://x"), model: " " }) ?? "", /模型/)
 })

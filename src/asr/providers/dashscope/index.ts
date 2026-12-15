@@ -1,3 +1,4 @@
+import { splitHotwords } from "../../context.ts"
 import { sectionOf, type Account } from "../../../accounts/account.ts"
 import { t, tr, type Lang } from "../../../i18n/index.ts"
 import { hostOf } from "../../../url.ts"
@@ -10,7 +11,8 @@ import { renderDashScopeAdvanced } from "./ui.ts"
 
 export const dashScopeSettingsOf = (account: Account) => readDashScopeSettings(sectionOf(account))
 
-const configOf = ({ secrets, settings, account }: ProviderEnv) => dashScopeConfig(secrets, dashScopeSettingsOf(account), settings.asrLanguage, settings.hotwords)
+const configOf = ({ secrets, settings, account, context }: ProviderEnv) =>
+  dashScopeConfig(secrets, dashScopeSettingsOf(account), settings.asrLanguage, context?.()?.hotwords ?? splitHotwords(settings.hotwords))
 
 export const dashScopeProvider: AsrProvider = {
   id: DASHSCOPE_ID,

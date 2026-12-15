@@ -41,6 +41,10 @@ export interface ResolvedLive {
   pacing: LivePacing
   /** Text arrives after a pause, not word by word. The card says so. */
   afterPause?: boolean
+  /** Takes a list of terms to favour. */
+  hotwords?: boolean
+  /** Labels speakers while streaming; the labels start over on a new connection. */
+  speakers?: boolean
   problem?: string
 }
 
@@ -53,7 +57,8 @@ export function resolveLive(env: ResolveEnv): ResolvedLive {
   if (!provider) return { id: account.service, name: account.service, connect: null, pacing: CAUTIOUS_LIVE_PACING, problem: unknownProblem(account.service) }
   const name = accountLabel(accounts, account)
   if (!provider.live) return { id: provider.id, name, connect: null, pacing: CAUTIOUS_LIVE_PACING, problem: unsupportedProblem(name, t("asr.role.live")) }
-  return { id: provider.id, name, pacing: provider.live.pacing(account), afterPause: provider.live.capabilities(account).afterPause === true, ...provider.live.resolve({ ...env, account }) }
+  const { afterPause, hotwords, diarization } = provider.live.capabilities(account)
+  return { id: provider.id, name, pacing: provider.live.pacing(account), afterPause: afterPause === true, hotwords, speakers: diarization, ...provider.live.resolve({ ...env, account }) }
 }
 
 /** The recorded-file recognizer under the current settings. */

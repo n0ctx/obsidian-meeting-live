@@ -10,7 +10,7 @@ const ARROW = /^(.+?)\s*(?:→|->)\s*(.+)$/
 /** List markers and quote marks in front of a line, which are not part of the pair. */
 const LINE_PREFIX = /^(?:>\s*)*(?:[-*+]\s+|\d+[.)]\s+)?/
 /** Full stops, commas and the characters of links, tags and block ids: a side holding one is a sentence or markup, not a word. */
-const NOT_A_WORD = /[。，,、；;：:！!？?[\]|#^`=→]|->/
+export const NOT_A_WORD = /[。，,、；;：:！!？?[\]|#^`=→]|->/
 
 function isWord(text: string): boolean {
   const length = [...text].length
@@ -41,9 +41,13 @@ export function parseCorrections(text: string): Correction[] {
 
 const longestFirst = (pairs: Correction[]) => [...pairs].sort((a, b) => [...b.from].length - [...a.from].length)
 
-/** The settings' table first, then the meeting's own pairs; within each, longer words before the shorter ones they may contain. */
-export function correctionTables(settingsText: string, notePairs: Correction[]): Correction[][] {
-  return [longestFirst(parseCorrections(settingsText)), longestFirst(notePairs)]
+/**
+ * The settings' table first, then the note's pairs, then the pairs remembered from edits of the transcript (the latest decision, so it has
+ * the last word); within each, longer words before the shorter ones they may contain.
+ */
+export function correctionTables(settingsText: string, notePairs: Correction[], learned: Correction[] = []): Correction[][] {
+  const tables = [longestFirst(parseCorrections(settingsText)), longestFirst(notePairs)]
+  return learned.length ? [...tables, longestFirst(learned)] : tables
 }
 
 /**

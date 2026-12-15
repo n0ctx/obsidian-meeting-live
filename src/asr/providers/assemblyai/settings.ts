@@ -24,8 +24,8 @@ export function readAssemblyAiSettings(source: unknown): AssemblyAiSettings {
 
 export const assemblyAiEndpoints = (settings: AssemblyAiSettings) => ASSEMBLYAI_ENDPOINTS[isAssemblyAiRegion(settings.region) ? settings.region : "default"]
 
-export function assemblyAiConfig(secrets: SecretReader, settings: AssemblyAiSettings, hotwords: string): AssemblyAiConfig {
-  return { endpoint: assemblyAiEndpoints(settings).live, apiKey: readSecret(secrets, settings.apiKeySecret), model: settings.model.trim() || ASSEMBLYAI_LIVE_MODEL, diarize: settings.diarize, keyterms: hotwords.split(/\n|,|，/) }
+export function assemblyAiConfig(secrets: SecretReader, settings: AssemblyAiSettings, hotwords: string[]): AssemblyAiConfig {
+  return { endpoint: assemblyAiEndpoints(settings).live, apiKey: readSecret(secrets, settings.apiKeySecret), model: settings.model.trim() || ASSEMBLYAI_LIVE_MODEL, diarize: settings.diarize, keyterms: hotwords }
 }
 
 /** The file service takes the key and region only: its model is the service's own choice of the best one for the language. */

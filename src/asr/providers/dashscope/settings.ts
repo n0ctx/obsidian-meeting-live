@@ -26,13 +26,13 @@ export const dashScopeRegion = (settings: DashScopeSettings): DashScopeRegion =>
 
 export const dashScopeEndpoints = (settings: DashScopeSettings) => DASHSCOPE_REGIONS[dashScopeRegion(settings)]
 
-export function dashScopeConfig(secrets: SecretReader, settings: DashScopeSettings, language: AsrLanguage, hotwords: string): DashScopeConfig {
+export function dashScopeConfig(secrets: SecretReader, settings: DashScopeSettings, language: AsrLanguage, hotwords: string[]): DashScopeConfig {
   return {
     endpoint: dashScopeEndpoints(settings).live,
     apiKey: readSecret(secrets, settings.apiKeySecret),
     model: settings.model.trim() || DASHSCOPE_LIVE_MODEL,
     language: languageHint(language),
-    hotwords: hotwords.split(/\n|,|，/),
+    hotwords,
   }
 }
 

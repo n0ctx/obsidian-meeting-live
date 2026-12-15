@@ -1,5 +1,6 @@
 // What a recognizer is told about a meeting before it hears it: terms to favour and a sentence on what the meeting is about.
-// Only Volcengine reads the scene and the note's terms (see LiveCapabilities.context); the others take the typed hotwords alone.
+// The scene and the note's terms go only to services with LiveCapabilities.context, once the user agreed; the others take the typed
+// hotwords and the words the user chose to remember while editing the transcript.
 import type { NoteVocabulary } from "./vocabulary.ts"
 
 export interface AsrContext {
@@ -97,9 +98,11 @@ export interface ContextSettings {
 /**
  * What a meeting tells the recognizer: the typed hotwords first, then the note's names; the scene from the settings' background and
  * the note's occasion words. With `withNote` off (the user declined to send them) only the typed hotwords go, as before.
+ * `learned` are the words the user told the meeting to remember. They go like typed hotwords, and before them: this recognizer is known to
+ * mishear them, and the streaming pass keeps only the front of the list.
  */
-export function asrContextFor(settings: ContextSettings, vocabulary: NoteVocabulary | undefined, withNote: boolean): AsrContext {
-  const typed = splitHotwords(settings.hotwords)
+export function asrContextFor(settings: ContextSettings, vocabulary: NoteVocabulary | undefined, withNote: boolean, learned: string[] = []): AsrContext {
+  const typed = dedupe([...learned, ...splitHotwords(settings.hotwords)])
   if (!withNote) return { hotwords: typed }
   const scene = dedupe([settings.meetingContext, ...(vocabulary?.scene ?? [])]).join("；")
   return { hotwords: dedupe([...typed, ...(vocabulary?.hotwords ?? [])]), ...(scene ? { scene } : {}) }

@@ -48,6 +48,9 @@ const DEFAULTS: AsrOptions = {
   maxInterimMs: 60_000,
 }
 
+/** Changed hotwords reopen the stream only when the last confirmed sentence ended this recently: everything after it is sent again. */
+const MAX_RENEW_REPLAY_MS = 10_000
+
 const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 30000]
 
 /** A tick later than this many ticks is a stalled timer (a background window): it is granted the real time that passed, up to the cap below. */
@@ -86,6 +89,8 @@ export class AsrStreamer {
   private lastStepAt: number | undefined
   private flushCut = false
   private wakeFlush: (() => void) | undefined
+  /** The stream was opened with hotwords that have changed since, and may be reopened with the new ones. */
+  private renewDue = false
 
   /** The connector of the current run; a new run may bring a different one. */
   private connect: AsrConnect | null = null
@@ -242,6 +247,22 @@ export class AsrStreamer {
     return true
   }
 
+  /**
+   * The hotwords changed: `connect` carries the new ones and serves every connection from here on. A stream that can take them while it
+   * runs is told at once. Any other is reopened after the next confirmed sentence, where nothing is lost, if `reopen` allows it.
+   * Returns whether the words reach the running stream in one of these ways, instead of only its successor.
+   */
+  retune(connect: AsrConnect, words: string[], reopen: boolean): boolean {
+    if (!this.running || !this.connect) return false
+    this.connect = connect
+    if (this.connection?.setHotwords) {
+      this.connection.setHotwords(words)
+      return true
+    }
+    this.renewDue = reopen && (this.state === "live" || !!this.connecting)
+    return this.renewDue
+  }
+
   dispose(): void {
     this.running = false
     this.clearRetry()
@@ -294,6 +315,7 @@ export class AsrStreamer {
   private async open(state: "connecting" | "reconnecting"): Promise<void> {
     if (!this.connect) return
     const generation = ++this.generation
+    this.renewDue = false
     this.setState(state)
     // Result times count from the first sample sent on this connection, which is where the cursor stands once it is ready.
     let base = this.cursor
@@ -362,28 +384,36 @@ export class AsrStreamer {
       const text = item.text.trim()
       return text ? [{ final: item.final, u: onTimeline(item, text, baseMs) }] : []
     })
-    for (const item of items) if (item.final) this.acceptFinal(item.u)
+    const confirmed = items.filter((item) => item.final && this.acceptFinal(item.u)).length > 0
     if (!update.keepInterims) this.setInterims(items.filter((item) => !item.final && !this.finalKeys.has(Math.round(item.u.startMs))).map((item) => item.u))
     if (last) this.finalWaiter?.()
     else if (!this.ending && this.interims.some((u) => u.endMs - u.startMs > this.options.maxInterimMs)) this.restartStuck()
+    else if (!this.ending && this.renewDue && confirmed && samplesToMs(this.cursor) - this.lastFinalEndMs < MAX_RENEW_REPLAY_MS) this.reopen("connecting")
   }
 
   /** The recognizer stopped confirming utterances: keeps the unconfirmed text and resumes on a new connection. */
   private restartStuck(): void {
     for (const u of this.interims) this.acceptFinal(u)
+    this.reopen("reconnecting")
+  }
+
+  /** Replaces a working connection with a new one that hears everything after the last confirmed sentence again. */
+  private reopen(state: "connecting" | "reconnecting"): void {
     this.setInterims([])
     this.cursor = Math.max(this.ring.start, Math.min(this.cursor, msToSamples(this.lastFinalEndMs)))
     this.dropConnection()
-    void this.open("reconnecting")
+    void this.open(state)
   }
 
-  private acceptFinal(u: Utterance): void {
+  /** Whether the sentence is new; one already seen is dropped. */
+  private acceptFinal(u: Utterance): boolean {
     const key = Math.round(u.startMs)
-    if (this.finalKeys.has(key)) return
-    if (u.startMs < this.lastFinalEndMs - 300) return
+    if (this.finalKeys.has(key)) return false
+    if (u.startMs < this.lastFinalEndMs - 300) return false
     this.finalKeys.add(key)
     this.lastFinalEndMs = Math.max(this.lastFinalEndMs, u.endMs)
     this.events.onFinal(u)
+    return true
   }
 
   private setInterims(list: Utterance[]): void {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { splitHotwords } from "../src/asr/context.ts"
 import { AsrError } from "../src/asr/contract.ts"
 import { dashScopeConfigProblem, dashScopeConnector, finishTaskMessage, runTaskMessage, taskFailedError, type DashScopeConfig } from "../src/asr/providers/dashscope/live.ts"
 import { dashScopeConfig } from "../src/asr/providers/dashscope/settings.ts"
@@ -186,8 +187,8 @@ test("settings: a key is all that is needed, the region picks the host, and old 
   account.options.region = "intl"
   assert.equal(destinations(settings).find((d) => d.kind === "live")?.host, "dashscope-intl.aliyuncs.com")
 
-  const built = dashScopeConfig(secrets("sk-1"), dashScopeSettingsOf(account), "zh", settings.hotwords)
+  const built = dashScopeConfig(secrets("sk-1"), dashScopeSettingsOf(account), "zh", splitHotwords(settings.hotwords))
   assert.deepEqual([built.endpoint, built.apiKey, built.language, built.hotwords], ["wss://dashscope-intl.aliyuncs.com/api-ws/v1/inference", "sk-1", "zh", ["科创板", "某某资本"]])
-  assert.equal(dashScopeConfig(secrets("sk-1"), dashScopeSettingsOf(account), "auto", "").language, undefined)
+  assert.equal(dashScopeConfig(secrets("sk-1"), dashScopeSettingsOf(account), "auto", []).language, undefined)
   assert.match(dashScopeConfigProblem({ ...built, model: " " }) ?? "", /模型/)
 })

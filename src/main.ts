@@ -74,6 +74,7 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
       asr: (context) => resolveLive({ ...this.providerEnv(), context }),
       asrContextConsent: () => this.ensureContextConsent("live"),
       asrContextConsented: () => contextConsented(this.settings, "live"),
+      asrConsented: () => !needsConsent(this.settings, ["live"]),
       llm: () => this.llm(),
       llmConsented: () => !needsConsent(this.settings, ["llm"]),
     })

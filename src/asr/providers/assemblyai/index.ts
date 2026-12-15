@@ -1,3 +1,4 @@
+import { splitHotwords } from "../../context.ts"
 import { languageHint } from "../../language.ts"
 import { sectionOf, type Account } from "../../../accounts/account.ts"
 import { t, tr, type Lang } from "../../../i18n/index.ts"
@@ -11,7 +12,7 @@ import { renderAssemblyAiAdvanced } from "./ui.ts"
 
 export const assemblyAiSettingsOf = (account: Account) => readAssemblyAiSettings(sectionOf(account))
 
-const configOf = ({ secrets, settings, account }: ProviderEnv) => assemblyAiConfig(secrets, assemblyAiSettingsOf(account), settings.hotwords)
+const configOf = ({ secrets, settings, account, context }: ProviderEnv) => assemblyAiConfig(secrets, assemblyAiSettingsOf(account), context?.()?.hotwords ?? splitHotwords(settings.hotwords))
 
 export const assemblyAiProvider: AsrProvider = {
   id: ASSEMBLYAI_ID,

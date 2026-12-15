@@ -115,6 +115,11 @@ export function assemblyAiConnector(config: AssemblyAiConfig): AsrConnect {
               socket.send(JSON.stringify({ type: "Terminate" }))
             }
           },
+          // Replaces the whole list, and an empty one clears it, without a new connection:
+          //   https://www.assemblyai.com/docs/streaming/keyterms-prompting  (Updating mid-stream)
+          setHotwords(words) {
+            if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(keytermsMessage(words) ?? { type: "UpdateConfiguration", keyterms_prompt: [] }))
+          },
           close: () => life.closeLocally(),
         }
         socket.on("message", (data, isBinary) => {
