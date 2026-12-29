@@ -267,15 +267,15 @@ test("each preset shapes the request the way its documentation says", () => {
 test("the presets added for other services shape the request the way their documentation says", () => {
   const body = (preset: string, effort: LlmConfig["effort"], json = false) => chatRequestBody(config(preset, { effort }), hi, { json })
   const plain = { model: "m", messages: hi, stream: false }
-  // Qwen, SiliconFlow and Mistral: temperature, JSON mode where documented, and never reasoning_effort (model-specific or undocumented).
+  // Qwen, SiliconFlow and Mistral: temperature, JSON mode where documented, and reasoning_effort only for a model whose levels are known (effort.test.ts).
   for (const id of ["qwen", "qwen-intl", "siliconflow", "siliconflow-intl", "mistral"]) assert.deepEqual(body(id, "high", true), { ...plain, temperature: 0.2, response_format: { type: "json_object" } }, id)
-  // Kimi: K3 fixes temperature and takes other reasoning_effort values than ours, and JSON mode is not documented with always-on thinking.
+  // Kimi: K3 fixes temperature, and JSON mode is not documented with always-on thinking.
   for (const id of ["kimi", "kimi-intl"]) assert.deepEqual(body(id, "high", true), plain, id)
-  // GLM: temperature (0, 1) only; thinking is always on for glm-5.3, so neither effort nor JSON mode.
+  // GLM: temperature (0, 1) only; thinking is always on for glm-5.3, so no JSON mode.
   for (const id of ["glm", "glm-intl"]) assert.deepEqual(body(id, "high", true), { ...plain, temperature: 0.2 }, id)
   // Ark: temperature is fixed on some models so it is left out; effort goes as reasoning_effort; JSON mode is beta.
   assert.deepEqual(body("ark", "medium", true), { ...plain, reasoning_effort: "medium" })
-  // MiniMax: temperature has no effect; reasoning_effort is for M3.1-Flash and is left out when off, since "none" is rejected.
+  // MiniMax: temperature has no effect; reasoning_effort is left out when off while the levels are unknown, since most models reject "none".
   for (const id of ["minimax", "minimax-intl"]) {
     assert.deepEqual(body(id, "low", true), { ...plain, reasoning_effort: "low" }, id)
     assert.deepEqual(body(id, "off", true), plain, id)

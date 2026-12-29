@@ -1,8 +1,8 @@
 import { t } from "../i18n/index.ts"
-import { effortToSend } from "./effort.ts"
+import { aboveHigh, effortToSend } from "./effort.ts"
 import type { LlmPreset } from "./presets.ts"
 
-/** "off", or a level the service knows: low, medium and high everywhere, others where the model has them. */
+/** "off", or a level: low, medium, high, xhigh, max, or another word the model has (effort.ts). */
 export type CompatibleEffort = string
 
 export interface LlmConfig {
@@ -13,7 +13,7 @@ export interface LlmConfig {
   model: string
   temperature: number
   effort: CompatibleEffort
-  /** The levels the model has, for a preset that asks for them; unknown when they were never fetched. */
+  /** The levels the model has; unknown when they were never fetched or the catalog does not have the model. */
   levels?: readonly string[]
   /** Headers added to every request; only presets that allow custom headers get any. */
   headers: Record<string, string>
@@ -28,6 +28,8 @@ export interface CompleteOptions {
   json?: boolean
   /** Overrides the configured effort for this request; "off" for a mechanical task, where reasoning tokens are billed for nothing. */
   effort?: CompatibleEffort
+  /** Leaves the effort out, for a service that turned down every level tried. */
+  noEffort?: boolean
   /** Told what the request used, when the service reports it. */
   usage?: (usage: LlmUsage) => void
   /** How long to wait for the reply, in milliseconds; REPLY_LIMIT_MS unless given. */
@@ -137,13 +139,16 @@ export function chatRequestBody(config: LlmConfig, messages: ChatMessage[], opti
   if (preset.temperature) body.temperature = config.temperature
   body.stream = false
   const effort = options.effort ?? config.effort
-  const thinking = effort !== "off"
-  if (preset.effort === "levels") {
-    const level = effortToSend(effort, config.levels)
+  if (preset.effort === "deepseek") {
+    // DeepSeek switches thinking on and off with its own field; other providers would reject it.
+    const level = effort === "off" ? undefined : effortToSend(effort, config.levels ?? [effort])
+    if (level && !options.noEffort) body.reasoning_effort = level
+    body.thinking = { type: effort === "off" ? "disabled" : "enabled" }
+  } else if (preset.effort !== "none" && !options.noEffort && (config.levels || preset.effort !== "known")) {
+    // While a model's levels are unknown, "off" leaves the field out, except where that would mean the most thinking.
+    const level = config.levels || preset.effort === "levels" ? effortToSend(effort, config.levels) : effort === "off" ? undefined : effort
     if (level) body.reasoning_effort = level
-  } else if (preset.effort !== "none" && thinking) body.reasoning_effort = effort
-  // DeepSeek switches thinking on and off with its own field; other providers would reject it.
-  if (preset.effort === "deepseek") body.thinking = { type: thinking ? "enabled" : "disabled" }
+  }
   if (jsonRequested(config, options)) body.response_format = { type: "json_object" }
   return body
 }
@@ -225,14 +230,29 @@ async function chatJson(config: LlmConfig, messages: ChatMessage[], post: HttpPo
   }
 }
 
+/** A service that turns a request down over its effort says so in one of these words. */
+const EFFORT_WORDS = /effort|reasoning|thinking|思考|推理/i
+
+/** A level the service or the model does not take is never a reason to fail: "high" is tried after a level above it, then none is sent. */
+async function chatEffort(config: LlmConfig, messages: ChatMessage[], post: HttpPost, options: CompleteOptions): Promise<string> {
+  try {
+    return await chatJson(config, messages, post, options)
+  } catch (error) {
+    const sent = chatRequestBody(config, messages, options).reasoning_effort
+    if (!(error instanceof ChatError) || (error.status !== 400 && error.status !== 422) || typeof sent !== "string" || !EFFORT_WORDS.test(error.message)) throw error
+    const lower = aboveHigh(sent) && chatRequestBody(config, messages, { ...options, effort: "high" }).reasoning_effort !== sent
+    return chatEffort(config, messages, post, lower ? { ...options, effort: "high" } : { ...options, noEffort: true })
+  }
+}
+
 /**
  * One reply. Some services break a character in two while putting it together ("大��"); what is lost cannot be told from the reply,
  * so it is asked for once more, and the first stands if the second is no better.
  */
 export async function chat(config: LlmConfig, messages: ChatMessage[], post: HttpPost, options: CompleteOptions = {}): Promise<string> {
-  const text = await chatJson(config, messages, post, options)
+  const text = await chatEffort(config, messages, post, options)
   if (!garbled(text, messages)) return text
-  const again = await chatJson(config, messages, post, options).catch(() => text)
+  const again = await chatEffort(config, messages, post, options).catch(() => text)
   return garbled(again, messages) ? text : again
 }
 

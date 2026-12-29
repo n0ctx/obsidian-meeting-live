@@ -5,10 +5,10 @@ import { accountLlmConfig } from "../src/accounts/llm.ts"
 import { chooseLlmAccount, createAccount } from "../src/accounts/manage.ts"
 import { readAccounts } from "../src/accounts/read.ts"
 import { serviceDef } from "../src/accounts/services.ts"
-import { chat, chatRequestBody, llmConfigProblem } from "../src/llm/client.ts"
+import { chat, chatRequestBody, llmConfigProblem, type LlmConfig } from "../src/llm/client.ts"
 import { EFFORT_CATALOG_URL, effortToSend, fetchEffortLevels, parseEffortLevels } from "../src/llm/effort.ts"
 import { listModels } from "../src/llm/models.ts"
-import { presetForUrl } from "../src/llm/presets.ts"
+import { presetById, presetForUrl } from "../src/llm/presets.ts"
 
 const effort = (...values: unknown[]) => ({ reasoning_options: [{ type: "toggle" }, { type: "effort", values }] })
 const catalog = {
@@ -20,6 +20,7 @@ const get = (body: unknown, status = 200) => async () => ({ status, text: typeof
 
 test("levels come from the subscription's own list first, least thinking first, unknown words kept", () => {
   assert.deepEqual(parseEffortLevels(catalog, ["minimax-cn-coding-plan", "minimax-cn"]), { "MiniMax-M4": ["low", "high", "max"], "MiniMax-M3": [], "MiniMax-M4-Highspeed": ["low", "ultra"] })
+  assert.deepEqual(parseEffortLevels(catalog, ["minimax-cn-coding-plan"], true), { "MiniMax-M4": ["none", "low", "high", "max"], "MiniMax-M3": [] }, "a switch is a level only beside others, and where the service says so")
   for (const odd of [null, [], "x", { "minimax-cn": null }, { "minimax-cn": { models: [] } }]) assert.deepEqual(parseEffortLevels(odd, ["minimax-cn"]), {})
 })
 
@@ -32,9 +33,10 @@ test("the catalog is asked for without anything about the user, and a failure is
 
 test("the level sent is one the model has; off is its lowest, since leaving it out means the most", () => {
   const levels = ["low", "high", "max"]
-  assert.deepEqual(["off", "low", "medium", "high", "xhigh", "max", "odd"].map((w) => effortToSend(w, levels)), ["low", "low", "low", "high", "high", "max", "max"])
+  assert.deepEqual(["off", "low", "medium", "high", "xhigh", "max", "odd"].map((w) => effortToSend(w, levels)), ["low", "low", "high", "high", "high", "max", "max"])
   assert.equal(effortToSend("minimal", levels), "low", "nothing below it")
-  assert.deepEqual([effortToSend("max", undefined), effortToSend("off", undefined), effortToSend("high", [])], ["high", "low", undefined])
+  assert.deepEqual([effortToSend("max", undefined), effortToSend("off", undefined), effortToSend("high", [])], ["max", "low", undefined])
+  assert.deepEqual([effortToSend("off", ["none", "low"]), effortToSend("low", ["none", "low"]), effortToSend("medium", ["low"])], ["none", "low", "low"])
 })
 
 test("the subscription sends the level and asks for JSON, never temperature or a thinking switch", () => {
@@ -76,4 +78,39 @@ test("levels and the chosen level are read back from the settings; junk is dropp
   assert.deepEqual([read.llm.effort, read.levels], ["ultra", { "MiniMax-M4": ["low", "ultra"] }])
   assert.equal("levels" in readAccounts([{ ...stored, levels: [] }])[0], false)
   assert.equal(readAccounts([{ ...stored, llm: { effort: "extreme" } }])[0].llm.effort, "low")
+})
+
+const config = (preset: string, effort: string, levels?: string[]): LlmConfig => ({ preset: presetById(preset), baseUrl: "https://x.test/v1", apiKey: "k", model: "m", temperature: 0.2, effort, headers: {}, inputLimit: 1000, ...(levels && { levels }) })
+const sent = (preset: string, effort: string, levels?: string[], options = {}) => chatRequestBody(config(preset, effort, levels), [], options).reasoning_effort
+
+test("a known model gets a level it has, off included; an unknown one gets what was picked, or nothing where services reject it", () => {
+  assert.deepEqual([sent("openai", "max", ["none", "low", "high"]), sent("openai", "off", ["none", "low", "high"]), sent("minimax", "off", ["low", "max"]), sent("openai", "high", [])], ["high", "none", "low", undefined])
+  assert.deepEqual([sent("custom", "xhigh"), sent("custom", "off"), sent("minimax-plan", "off")], ["xhigh", undefined, "low"])
+  assert.deepEqual([sent("kimi", "high"), sent("kimi", "medium", ["low", "high", "max"]), sent("kimi", "high", ["low", "high", "max"], { effort: "off" })], [undefined, "high", "low"])
+})
+
+test("DeepSeek keeps its own switch, and none is stored as off", () => {
+  const levels = ["none", "low", "high", "max"]
+  assert.deepEqual(chatRequestBody(config("deepseek", "max", levels), []).thinking, { type: "enabled" })
+  assert.equal(sent("deepseek", "max", levels), "max")
+  assert.deepEqual([sent("deepseek", "off", levels), chatRequestBody(config("deepseek", "off", levels), []).thinking], [undefined, { type: "disabled" }])
+  assert.equal(readAccounts([{ ...plan(), llm: { effort: "none" } }])[0].llm.effort, "off")
+})
+
+test("a level the service turns down is lowered, then left out; other errors and other services' words are passed on at once", async () => {
+  const run = async (takes: (effort: unknown) => boolean, effort: string, status = 400, message = "Unsupported value: 'reasoning_effort'") => {
+    const tried: unknown[] = []
+    const reply = await chat(config("custom", effort), [], async (_url, _headers, body) => {
+      const asked = (JSON.parse(body) as Record<string, unknown>).reasoning_effort
+      tried.push(asked)
+      return takes(asked) ? { status: 200, text: '{"choices":[{"message":{"content":"好"}}]}' } : { status, text: JSON.stringify({ error: { message } }) }
+    }).catch((e: Error) => e.message)
+    return [reply, tried]
+  }
+  assert.deepEqual(await run((e) => e === "high", "max"), ["好", ["max", "high"]])
+  assert.deepEqual(await run((e) => e === undefined, "xhigh", 422), ["好", ["xhigh", "high", undefined]])
+  assert.deepEqual(await run((e) => e === undefined, "low"), ["好", ["low", undefined]])
+  assert.deepEqual((await run(() => false, "max"))[1], ["max", "high", undefined], "it ends")
+  assert.deepEqual((await run(() => false, "max", 400, "context too long"))[1], ["max"])
+  assert.deepEqual((await run(() => false, "max", 401))[1], ["max"])
 })

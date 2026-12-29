@@ -13,7 +13,7 @@ function page(settings: MeetingLiveSettings, open: (tab: MeetingLiveSettingTab) 
   open(tab)
   tab.display()
   const el = tab.containerEl as unknown as FakeEl
-  return { tab, rows: settingRows(el).map((row) => row.name), count: settingRows(el).length }
+  return { tab, el, rows: settingRows(el).map((row) => row.name), count: settingRows(el).length }
 }
 
 const author = () =>
@@ -31,8 +31,8 @@ test("a fresh install shows at most 12 rows with everything advanced collapsed, 
 test("the migrated 1.0.1 configuration stays within about 15 rows, with its two accounts and the three role pickers", () => {
   setLanguage("en")
   const { count, rows } = page(author())
-  assert.ok(count <= 16, `${count} rows: ${rows.join(" | ")}`)
-  assert.deepEqual(rows.filter((r) => ["Live transcription", "Recorded files", "Language model", "Model"].includes(r)), ["Live transcription", "Recorded files", "Language model", "Model"])
+  assert.ok(count <= 17, `${count} rows: ${rows.join(" | ")}`)
+  assert.deepEqual(rows.filter((r) => ["Live transcription", "Recorded files", "Language model", "Model", "Thinking level"].includes(r)), ["Live transcription", "Recorded files", "Language model", "Model", "Thinking level"])
   assert.equal(rows.filter((r) => r === "Volcengine" || r === "DeepSeek").length, 2)
   setLanguage("zh-CN")
 })
@@ -64,4 +64,26 @@ test("both languages draw the same page", () => {
   })
   setLanguage("zh-CN")
   assert.deepEqual(counts[0], counts[1])
+})
+
+test("the thinking level stands below the model, for services that take one", () => {
+  const settings = loadSettings(null).settings
+  const row = () => {
+    const { el } = page(settings)
+    const rows = settingRows(el)
+    const i = rows.findIndex((r) => r.name === "思考强度")
+    return i < 0 ? undefined : [rows[i - 1].name, rows[i].desc]
+  }
+  const deepseek = withAccount(settings, "deepseek", { key: "k" })
+  settings.roles.llm = { account: deepseek.id, model: "deepseek-flash" }
+  assert.equal(row()?.[0], "模型")
+  assert.match(row()![1], /五档/)
+  deepseek.levels = { "deepseek-flash": [] }
+  assert.match(row()![1], /不能调/)
+  const kimi = withAccount(settings, "kimi", { key: "k" })
+  settings.roles.llm = { account: kimi.id, model: "m" }
+  assert.match(row()![1], /服务的默认/)
+  const claude = withAccount(settings, "anthropic", { key: "k" })
+  settings.roles.llm = { account: claude.id, model: "m" }
+  assert.equal(row(), undefined)
 })

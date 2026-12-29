@@ -8,12 +8,14 @@ import { t } from "../i18n/index.ts"
 export type EffortStyle =
   /** Not sent: the service ignores it or does not document it. */
   | "none"
-  /** `reasoning_effort`, left out when the effort is off. */
+  /** `reasoning_effort` with a level the model has; off is its lowest, and leaves the field out while the levels are unknown. */
   | "reasoning_effort"
   /** DeepSeek: `reasoning_effort` plus its own `thinking` switch, which is also sent to turn thinking off. */
   | "deepseek"
-  /** `reasoning_effort` with one of the levels the model has (effort.ts); "off" is the lowest, as leaving it out means the most. */
+  /** The same, but the field is never left out, as that means the most thinking (effort.ts). */
   | "levels"
+  /** `reasoning_effort`, only for a model whose levels are known: the service's others reject it or do without. */
+  | "known"
 
 /** When `response_format: {type: "json_object"}` may be requested. */
 export type JsonMode = "always" | "effort-off" | "never"
@@ -41,6 +43,8 @@ export interface LlmPreset {
   inputTokens: number
   /** Where models.dev lists the service's models, for their effort levels; the first provider that has a model decides. */
   catalog?: readonly string[]
+  /** `reasoning_effort: "none"` switches thinking off for a model the catalog gives levels and a switch. */
+  noneIsOff?: boolean
   /** Why a key cannot be this service's, judged by its form alone, so that a wrong one is never used. */
   keyProblem?(key: string): string | undefined
 }
@@ -64,6 +68,8 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     keyRequired: true,
     customHeaders: false,
     inputTokens: 1_000_000,
+    catalog: ["deepseek"],
+    noneIsOff: true,
   },
   {
     // https://developers.openai.com/api/docs/guides/structured-outputs (JSON mode on Chat Completions)
@@ -81,6 +87,7 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     keyRequired: true,
     customHeaders: false,
     inputTokens: 128_000,
+    catalog: ["openai"],
   },
   {
     // https://platform.claude.com/docs/en/api/openai-sdk
@@ -118,6 +125,7 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     keyRequired: true,
     customHeaders: false,
     inputTokens: 200_000,
+    catalog: ["google"],
   },
   {
     // https://openrouter.ai/docs/quickstart (base URL https://openrouter.ai/api/v1 for the OpenAI SDK; `Authorization: Bearer <key>`)
@@ -142,7 +150,7 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
   // it says a model rejects or fixes a value, send nothing. Input limits are the documented context window capped at 256,000
   // estimated tokens so that a long transcript is condensed rather than sent whole, or 128,000 where no window was found.
   {
-    // https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions (base URLs: the legacy hosts "remain fully functional" and need no workspace id; Bearer; temperature [0, 2); thinking is `enable_thinking`, and `reasoning_effort` is documented for qwen3.8 only, so it is not sent)
+    // https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions (base URLs: the legacy hosts "remain fully functional" and need no workspace id; Bearer; temperature [0, 2); thinking is `enable_thinking`, `reasoning_effort` takes other values per model, and "none" is off for qwen3.8 and qwen4, checked 2026-12-29)
     // https://www.alibabacloud.com/help/en/model-studio/json-mode (json_object needs "json" in the prompt; qwen-plus supports it in its default, non-thinking mode)
     // https://www.alibabacloud.com/help/en/model-studio/get-api-key (keys cannot be used across regions)
     id: "qwen",
@@ -153,12 +161,14 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "qwen-plus",
     matches: (url) => url.hostname === "dashscope.aliyuncs.com" || url.hostname.endsWith(".cn-beijing.maas.aliyuncs.com"),
     temperature: true,
-    effort: "none",
+    effort: "known",
     json: "always",
     auth: "bearer",
     keyRequired: true,
     customHeaders: false,
     inputTokens: 256_000,
+    catalog: ["alibaba-cn"],
+    noneIsOff: true,
   },
   {
     // Same service and documents as above, for the international (Singapore) region.
@@ -170,16 +180,18 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "qwen-plus",
     matches: (url) => url.hostname === "dashscope-intl.aliyuncs.com" || url.hostname.endsWith(".ap-southeast-1.maas.aliyuncs.com"),
     temperature: true,
-    effort: "none",
+    effort: "known",
     json: "always",
     auth: "bearer",
     keyRequired: true,
     customHeaders: false,
     inputTokens: 256_000,
+    catalog: ["alibaba"],
+    noneIsOff: true,
   },
   {
     // https://platform.kimi.com/docs/guide/start-using-kimi-api (https://api.moonshot.cn/v1, kimi-k3.1-pro; Bearer)
-    // https://platform.kimi.ai/docs/api/chat (https://api.moonshot.ai/v1; K3 models fix temperature, so none is sent; K3 reasoning_effort takes low/high/max only, so none is sent; json_object is documented but K3 always thinks and the docs do not say they combine, so it is not requested)
+    // https://platform.kimi.ai/docs/api/chat (https://api.moonshot.ai/v1; K3 models fix temperature, so none is sent; reasoning_effort takes low/high/max on K3 and K3.1 Pro and all five levels on K3.2 Flash, max when left out; json_object is documented but K3 always thinks and the docs do not say they combine, so it is not requested)
     // Whether a .cn key works on the .ai host is not stated; they are treated as separate.
     id: "kimi",
     get name() {
@@ -189,12 +201,13 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "kimi-k3.1-pro",
     matches: (url) => url.hostname === "api.moonshot.cn",
     temperature: false,
-    effort: "none",
+    effort: "known",
     json: "never",
     auth: "bearer",
     keyRequired: true,
     customHeaders: false,
     inputTokens: 256_000,
+    catalog: ["moonshotai-cn"],
   },
   {
     // Same service and documents as above, for the international platform.
@@ -206,16 +219,17 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "kimi-k3.1-pro",
     matches: (url) => url.hostname === "api.moonshot.ai",
     temperature: false,
-    effort: "none",
+    effort: "known",
     json: "never",
     auth: "bearer",
     keyRequired: true,
     customHeaders: false,
     inputTokens: 256_000,
+    catalog: ["moonshotai"],
   },
   {
     // https://docs.bigmodel.cn/cn/guide/develop/openai/introduction (https://open.bigmodel.cn/api/paas/v4, glm-5.3; Bearer; temperature in (0, 1))
-    // https://docs.z.ai/api-reference/llm/chat-completion (glm-5.3 can only think, with reasoning_effort limited to low/high/max, so none is sent; json_object is for text models, but thinking is always on and the docs do not say they combine, so it is not requested)
+    // https://docs.z.ai/api-reference/llm/chat-completion (glm-5.3 and 5.4 can only think, with reasoning_effort low/high/max, max when left out; json_object is for text models, but thinking is always on and the docs do not say they combine, so it is not requested)
     id: "glm",
     get name() {
       return t("preset.glm")
@@ -224,12 +238,13 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "glm-5.3",
     matches: (url) => url.hostname === "open.bigmodel.cn",
     temperature: true,
-    effort: "none",
+    effort: "known",
     json: "never",
     auth: "bearer",
     keyRequired: true,
     customHeaders: false,
     inputTokens: 256_000,
+    catalog: ["zhipuai"],
   },
   {
     // Same models and parameters as above on Z.ai's international platform (https://api.z.ai/api/paas/v4, from the Z.ai reference above); temperature [0, 1].
@@ -241,12 +256,13 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "glm-5.3",
     matches: (url) => url.hostname === "api.z.ai",
     temperature: true,
-    effort: "none",
+    effort: "known",
     json: "never",
     auth: "bearer",
     keyRequired: true,
     customHeaders: false,
     inputTokens: 256_000,
+    catalog: ["zai"],
   },
   {
     // https://docs.volcengine.com/docs/82379/1298454 (POST https://ark.cn-beijing.volces.com/api/v3/chat/completions; API key auth; temperature [0, 2] but fixed at 1.0 on the doubao-seed-2-0 pro and lite models, so none is sent; reasoning_effort takes none to max on the models that support it; json_object is marked beta and depends on the model, so it is not requested)
@@ -266,9 +282,10 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     keyRequired: true,
     customHeaders: false,
     inputTokens: 128_000,
+    catalog: ["volcengine"],
   },
   {
-    // https://docs.siliconflow.cn/cn/api-reference/chat-completions/chat-completions (https://api.siliconflow.cn/v1; Bearer; temperature 0 to 2; json_object works for language models if the prompt asks for JSON; reasoning_effort only for a few models, so none is sent)
+    // https://docs.siliconflow.cn/cn/api-reference/chat-completions/chat-completions (https://api.siliconflow.cn/v1; Bearer; temperature 0 to 2; json_object works for language models if the prompt asks for JSON; reasoning_effort only for a few models)
     // The text example there is deepseek-ai/DeepSeek-V4-Flash; the documentation gives no context window per model.
     id: "siliconflow",
     get name() {
@@ -278,12 +295,13 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "deepseek-ai/DeepSeek-V4-Flash",
     matches: (url) => url.hostname === "api.siliconflow.cn",
     temperature: true,
-    effort: "none",
+    effort: "known",
     json: "always",
     auth: "bearer",
     keyRequired: true,
     customHeaders: false,
     inputTokens: 128_000,
+    catalog: ["siliconflow-cn"],
   },
   {
     // https://docs.siliconflow.com/en/api-reference/chat-completions/chat-completions (https://api.siliconflow.com/v1, Bearer; the same parameters as the China site; this page does not mention reasoning_effort)
@@ -304,7 +322,7 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     inputTokens: 128_000,
   },
   {
-    // https://platform.minimax.cn/docs/api-reference/text-openai-api (OPENAI_BASE_URL https://api.minimax.cn/v1; temperature is not supported and any value passed has no effect; reasoning_effort is for MiniMax-M3.1-Flash and "none" is rejected, which "off" never sends; response_format is not covered, so JSON is not requested)
+    // https://platform.minimax.cn/docs/api-reference/text-openai-api (OPENAI_BASE_URL https://api.minimax.cn/v1; temperature is not supported and any value passed has no effect; reasoning_effort takes low to max, "none" only on DeepSeek-Flash, checked 2026-12-29; response_format is not covered, so JSON is not requested)
     // api.minimaxi.com, the host older material uses, is also recognized when settings are migrated.
     id: "minimax",
     get name() {
@@ -320,6 +338,8 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     keyRequired: true,
     customHeaders: false,
     inputTokens: 256_000,
+    catalog: ["minimax-cn"],
+    noneIsOff: true,
   },
   {
     // https://platform.minimax.io/docs/api-reference/text-openai-api (OPENAI_BASE_URL https://api.minimax.io/v1, MiniMax-M3.1-Flash with a 1M context; the same parameters as above)
@@ -337,12 +357,14 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     keyRequired: true,
     customHeaders: false,
     inputTokens: 256_000,
+    catalog: ["minimax"],
+    noneIsOff: true,
   },
   {
     // M Plan (and the Token Plan before it), the subscription, in China. Its key is not the pay-as-you-go one and never draws on the account's balance.
     // https://platform.minimax.cn/docs/m-plan/other-tools (OpenAI-compatible at https://api.minimax.cn/v1, keys `sk-cp-...`)
     // https://platform.minimax.cn/docs/m-plan/faq (the two keys are separate; the subscription key works in any OpenAI-compatible tool)
-    // https://platform.minimax.cn/docs/api-reference/text-openai-api (temperature is fixed; thinking is always on for M4 and M3.1-Flash, and leaving reasoning_effort out means "max"; json_object works on MiniMax-M4 and is ignored by the others)
+    // https://platform.minimax.cn/docs/api-reference/text-openai-api (temperature is fixed; thinking is always on for M4 and M3.1-Flash, and leaving reasoning_effort out means "max"; DeepSeek-Flash also takes "none"; json_object works on MiniMax-M4 and is ignored by the others)
     // https://platform.minimax.io/docs/m-plan/minimax-cli (pay-as-you-go keys are `sk-api-...`; the API reference also gives JWT as their format, which begins with `eyJ`)
     // No model is suggested here: the first one the service lists is taken.
     id: "minimax-plan",
@@ -361,6 +383,7 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     customHeaders: false,
     inputTokens: 256_000,
     catalog: ["minimax-cn-coding-plan", "minimax-cn"],
+    noneIsOff: true,
     keyProblem: (key) => (/^\W*(?:bearer\s)?\W*(?:sk-api-|eyJ)/i.test(key) ? t("preset.minimaxPlan.wrongKey") : undefined),
   },
   {
@@ -379,9 +402,10 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     keyRequired: true,
     customHeaders: false,
     inputTokens: 256_000,
+    catalog: ["xai"],
   },
   {
-    // https://docs.mistral.ai/api/endpoint/chat (https://api.mistral.ai/v1, Bearer; temperature recommended 0.0 to 0.7; json_object works if the prompt asks for JSON; reasoning_effort takes different values per model, and Small 4 takes only high and none, so none is sent)
+    // https://docs.mistral.ai/api/endpoint/chat (https://api.mistral.ai/v1, Bearer; temperature recommended 0.0 to 0.7; json_object works if the prompt asks for JSON; reasoning_effort takes different values per model, and Small 4 takes only high and none)
     // mistral-small-latest is the alias the reference's sample response shows; the window it points to was not found.
     id: "mistral",
     name: "Mistral",
@@ -389,16 +413,17 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "mistral-small-latest",
     matches: (url) => url.hostname === "api.mistral.ai",
     temperature: true,
-    effort: "none",
+    effort: "known",
     json: "always",
     auth: "bearer",
     keyRequired: true,
     customHeaders: false,
     inputTokens: 128_000,
+    catalog: ["mistral"],
   },
   {
     // https://console.groq.com/docs/openai (https://api.groq.com/openai/v1, Bearer; "mostly compatible")
-    // https://console.groq.com/docs/api-reference#chat-create (temperature 0 to 2; reasoning_effort takes different values per model and "unsupported values are rejected with a 400", so none is sent)
+    // https://console.groq.com/docs/api-reference#chat-create (temperature 0 to 2; reasoning_effort takes different values per model and "unsupported values are rejected with a 400")
     // https://console.groq.com/docs/structured-outputs (json_object is listed for all models, and needs the prompt to ask for JSON)
     // https://console.groq.com/docs/models (openai/gpt-oss-120b is the featured production model, 131,072 tokens of context)
     id: "groq",
@@ -407,12 +432,13 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "openai/gpt-oss-120b",
     matches: (url) => url.hostname === "api.groq.com",
     temperature: true,
-    effort: "none",
+    effort: "known",
     json: "always",
     auth: "bearer",
     keyRequired: true,
     customHeaders: false,
     inputTokens: 128_000,
+    catalog: ["groq"],
   },
   {
     // https://docs.ollama.com/api/openai-compatibility (base URL, key ignored locally, temperature, JSON mode, reasoning_effort)

@@ -107,6 +107,6 @@ test("the fallback list starts with the preset's own suggestion, without repeats
 test("Groq is a preset with its documented shape", () => {
   const groq = presetById("groq")
   assert.equal(groq.baseUrl, "https://api.groq.com/openai/v1")
-  assert.deepEqual([groq.temperature, groq.effort, groq.json, groq.auth, groq.keyRequired], [true, "none", "always", "bearer", true])
+  assert.deepEqual([groq.temperature, groq.effort, groq.json, groq.auth, groq.keyRequired], [true, "known", "always", "bearer", true])
   assert.equal(presetById("groq").matches(new URL("https://api.groq.com/openai/v1")), true)
 })

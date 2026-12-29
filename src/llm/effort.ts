@@ -1,4 +1,4 @@
-// How deep each model can be told to think. MiniMax's own list names its models but not their levels, so those come from models.dev,
+// How deep each model can be told to think. Services list their models but not their levels, so those come from models.dev,
 // a public catalog kept by the OpenCode project: one GET for the whole file, without a key or anything about the user.
 import type { HttpGet } from "./client.ts"
 
@@ -13,13 +13,16 @@ export const isKnownLevel = (value: unknown): value is string => SCALE.includes(
 
 export const isEffortLevel = (value: unknown): value is string => typeof value === "string" && /^[a-z]{2,12}$/.test(value)
 
-/** Levels by model id; a model with an empty list thinks, or does not, whatever it is told. */
+/** Levels by model id, "none" among them where thinking can be switched off; a model with an empty list thinks, or does not, whatever it is told. */
 export type EffortLevels = Record<string, string[]>
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {})
 
-/** The levels of the models the catalog lists under `providers`; the first provider that lists a model decides. */
-export function parseEffortLevels(json: unknown, providers: readonly string[]): EffortLevels {
+/**
+ * The levels of the models the catalog lists under `providers`; the first provider that lists a model decides. With `switchIsNone` a model
+ * that has levels and a switch gets "none" too, for services that document it as off.
+ */
+export function parseEffortLevels(json: unknown, providers: readonly string[], switchIsNone = false): EffortLevels {
   const levels: EffortLevels = {}
   for (const provider of providers) {
     for (const [id, model] of Object.entries(record(record(record(json)[provider]).models))) {
@@ -29,6 +32,7 @@ export function parseEffortLevels(json: unknown, providers: readonly string[]): 
       const effort = options.map(record).filter((o) => o.type === "effort")
       const values = effort.flatMap((o) => (Array.isArray(o.values) ? (o.values as unknown[]) : [])).filter(isEffortLevel)
       if (effort.length > 0 && values.length === 0) continue
+      if (switchIsNone && values.length > 0 && options.some((o) => record(o).type === "toggle")) values.push("none")
       levels[id] = [...new Set(values)].sort((a, b) => rank(a) - rank(b))
     }
   }
@@ -36,26 +40,31 @@ export function parseEffortLevels(json: unknown, providers: readonly string[]): 
 }
 
 /** Fetches the catalog; undefined when it cannot be had, so that what is known already stays. */
-export async function fetchEffortLevels(get: HttpGet, providers: readonly string[]): Promise<EffortLevels | undefined> {
+export async function fetchEffortLevels(get: HttpGet, providers: readonly string[], switchIsNone = false): Promise<EffortLevels | undefined> {
   try {
     const response = await get(EFFORT_CATALOG_URL, {})
     if (response.status !== 200) return undefined
-    const levels = parseEffortLevels(JSON.parse(response.text), providers)
+    const levels = parseEffortLevels(JSON.parse(response.text), providers, switchIsNone)
     return Object.keys(levels).length > 0 ? levels : undefined
   } catch {
     return undefined
   }
 }
 
-/** Offered while a model's levels are not known. */
-export const COMMON_LEVELS: readonly string[] = ["low", "medium", "high"]
+/** Offered while a model's levels are not known; one the service turns down is lowered when it is sent (client.ts). */
+export const COMMON_LEVELS: readonly string[] = ["low", "medium", "high", "xhigh", "max"]
+
+/** Whether a level asks for more thinking than "high", the most that nearly every service knows. */
+export const aboveHigh = (level: string): boolean => rank(level) > rank("high")
 
 /**
- * The level to send: the one asked for if the model has it, else the nearest below, else its lowest. "off" is the lowest too, since
- * leaving the level out means the most thinking at MiniMax. Undefined, so nothing is sent, for a model without levels.
+ * The level to send: the one asked for if the model has it, else the nearest below, else its lowest. "off" is the lowest too ("none"
+ * where the model has it), since leaving the level out means the most thinking at MiniMax. "medium" becomes "high" where there is no
+ * medium, as DeepSeek itself reads it. Undefined, so nothing is sent, for a model without levels.
  */
 export function effortToSend(wanted: string, levels: readonly string[] | undefined): string | undefined {
   const known = levels ?? COMMON_LEVELS
   if (wanted === "off" || known.includes(wanted)) return wanted === "off" ? known[0] : wanted
+  if (wanted === "medium" && known.includes("high")) return "high"
   return [...known].reverse().find((level) => rank(level) < rank(wanted)) ?? known[0]
 }

@@ -74,8 +74,8 @@ const MAX_SUMMARY_ATTEMPTS = 3
 /** Lines sent to be tidied in one request: a five-minute stage is usually 40 to 80. */
 const POLISH_LINES = 120
 const SAVE_DEBOUNCE_MS = 2000
-/** How long a stage waits for a reply: the stages after it wait as well, so a dead connection must not cost more than a stage or so. */
-const STAGE_LIMIT_MS = 5 * 60_000
+/** How long a stage waits for a reply: long enough for a model told to think its most, but the stages after it wait as well. */
+const STAGE_LIMIT_MS = 10 * 60_000
 /** How long the note must stay unchanged before its names and pairs are read again, so typing does not re-read on every key. */
 const NOTE_SETTLE_MS = 1500
 

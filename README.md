@@ -69,9 +69,13 @@ Recorded-file resources (Volcengine `volc.seedasr.auc` or `volc.bigasr.auc`) hav
 
 The language-model account has a model list fetched from the service when you pick the account or press refresh, and a short list of common models when it cannot be fetched. **Other model…** takes any name. Speech models use each service's defaults and are under the account's advanced settings.
 
+### Thinking level
+
+Below the model. It lists the levels that model has, from off or low to highest, looked up in the public catalog [models.dev](https://models.dev); a model the catalog does not have gets all five, and one the service turns down is lowered by itself. Kimi, GLM, Qwen, SiliconFlow, Mistral and Groq take a level only for models in the catalog. Anthropic's OpenAI-compatible endpoint ignores it and LM Studio does not document it, so neither shows it.
+
 ### Advanced
 
-Collapsed by default, per account (the gear on its row) and for the whole plugin (**Advanced** at the bottom): server addresses, extra request headers, temperature, reasoning effort, input limit, Volcengine's old-console App ID and Access Token and its end-of-sentence window, speaker labels, model names, the AssemblyAI EU region, upload size limits, and for the whole plugin recording format, voice processing, hotwords, meeting background, corrections and recognition language; Volcengine accounts also take the IDs of a console hotword table and replacement table.
+Collapsed by default, per account (the gear on its row) and for the whole plugin (**Advanced** at the bottom): server addresses, extra request headers, temperature, input limit, Volcengine's old-console App ID and Access Token and its end-of-sentence window, speaker labels, model names, the AssemblyAI EU region, upload size limits, and for the whole plugin recording format, voice processing, hotwords, meeting background, corrections and recognition language; Volcengine accounts also take the IDs of a console hotword table and replacement table.
 
 ### Notes on each speech service
 
@@ -165,7 +169,7 @@ Windows (untested): download `whisper-bin-x64.zip` from the newest build on the 
 
 ## Data and privacy
 
-Network use. The plugin contacts only the services you configure, and each only for its own role. One exception: with a MiniMax subscription, the settings page downloads the effort levels of each model from the public catalog `models.dev`; that request carries no key and nothing about you.
+Network use. The plugin contacts only the services you configure, and each only for its own role. One exception: the settings page downloads the thinking levels of each model from the public catalog `models.dev`; that request carries no key and nothing about you.
 
 | Role | What is sent | Where |
 | :-- | :-- | :-- |

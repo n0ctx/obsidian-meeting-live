@@ -62,6 +62,8 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
   private readonly levelsAsked = new Set<string>()
   private globalAdvanced = false
   private modelOther = false
+  /** The thinking level's own place, so that it can follow a model name being typed. */
+  private levelEl!: HTMLElement
   /** The add form is showing; set from outside to land on it, as the card's "Add account" does. */
   addFormOpen = false
   private draft: Draft | undefined
@@ -110,6 +112,7 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
     this.levelsAsked.clear()
     const llm = roleAccount(this.s, "llm")
     if (llm?.service === "minimax-plan" && readSecret(this.app.secretStorage, llm.apiKeySecret)) inBackground(this.refreshModels(llm))
+    else if (llm && !llm.levels?.[this.s.roles.llm.model]) inBackground(this.refreshLevels(llm))
 
     new Setting(containerEl).setName(t("settings.recording")).setHeading()
     textField(new Setting(containerEl).setName(t("settings.folder.name")).setDesc(t("settings.folder.desc")), this.s, "folder", () => this.save(), "Meetings")
@@ -303,18 +306,20 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
   /** Updates what is known of the models' effort levels, once for each time the page is open; without a connection the last known ones stay. */
   private async refreshLevels(account: Account): Promise<void> {
     const def = serviceDef(account.service)
-    const catalog = def && presetOfService(def, account.options)?.catalog
-    if (!catalog || this.levelsAsked.has(account.id)) return
+    const preset = def && presetOfService(def, account.options)
+    if (!preset?.catalog || this.levelsAsked.has(account.id)) return
     this.levelsAsked.add(account.id)
-    const levels = await fetchEffortLevels(this.plugin.get, catalog)
+    const levels = await fetchEffortLevels(this.plugin.get, preset.catalog, preset.noneIsOff)
     if (!levels) {
       this.levelsAsked.delete(account.id)
       return
     }
+    // Until now the service thought as deep as it does by itself, which is a lot; "low", the plugin's default, would be a silent drop.
+    if (preset.effort === "known" && !account.levels) account.llm.effort = "high"
     // A model the catalog leaves out this time keeps what was known of it.
     account.levels = { ...account.levels, ...levels }
     this.save()
-    this.renderAccounts()
+    if (roleAccount(this.s, "llm") === account) this.levelChoice(account)
   }
 
   private remove(account: Account): void {
@@ -512,26 +517,6 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
       })
   }
 
-  /** The effort of a model whose levels are known by name; a level picked for another model shows as the one that is sent. */
-  private effortLevels(el: HTMLElement, account: Account): void {
-    const model = this.s.roles.llm.account === account.id ? this.s.roles.llm.model : ""
-    const known = account.levels?.[model]
-    const setting = new Setting(el).setName(t("settings.llm.effort.name"))
-    if (known?.length === 0) {
-      setting.setDesc(t("settings.llm.effort.fixed"))
-      return
-    }
-    setting.setDesc(known ? t("settings.llm.effort.levels", model) : t("settings.llm.effort.levelsUnknown"))
-    const names: Record<string, string> = { low: t("settings.llm.effort.low"), medium: t("settings.llm.effort.medium"), high: t("settings.llm.effort.high"), xhigh: t("settings.llm.effort.xhigh"), max: t("settings.llm.effort.max") }
-    setting.addDropdown((d) => {
-      for (const level of known ?? COMMON_LEVELS) d.addOption(level, names[level] ?? level)
-      d.setValue(effortToSend(account.llm.effort, known) ?? "").onChange((v) => {
-        account.llm.effort = v
-        this.save()
-      })
-    })
-  }
-
   private llmAdvanced(el: HTMLElement, account: Account, preset: NonNullable<ReturnType<typeof presetOfService>>): void {
     const llm = account.llm
     if (preset.customHeaders) {
@@ -545,24 +530,6 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
             this.save()
           })
         })
-    }
-    if (preset.effort === "levels") this.effortLevels(el, account)
-    else if (preset.effort !== "none") {
-      new Setting(el)
-        .setName(t("settings.llm.effort.name"))
-        .setDesc(preset.effort === "deepseek" ? t("settings.llm.effort.deepseek") : t("settings.llm.effort.plain"))
-        .addDropdown((d) =>
-          d
-            .addOption("off", t("settings.llm.effort.off"))
-            .addOption("low", t("settings.llm.effort.low"))
-            .addOption("medium", t("settings.llm.effort.medium"))
-            .addOption("high", t("settings.llm.effort.high"))
-            .setValue(llm.effort)
-            .onChange((v) => {
-              llm.effort = v as Account["llm"]["effort"]
-              this.save()
-            }),
-        )
     }
     if (preset.temperature) {
       new Setting(el)
@@ -604,7 +571,10 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
     this.roleChoice(el, "file")
     this.roleChoice(el, "llm")
     const llm = roleAccount(this.s, "llm")
-    if (llm) this.modelChoice(el, llm)
+    if (!llm) return
+    this.modelChoice(el, llm)
+    this.levelEl = el.createDiv()
+    this.levelChoice(llm)
   }
 
   private roleChoice(el: HTMLElement, role: "live" | "file" | "llm"): void {
@@ -650,8 +620,6 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
           this.save()
         }
         this.renderRoles()
-        // The effort levels shown there are the model's.
-        this.renderAccounts()
       })
     })
     if (other) {
@@ -659,6 +627,7 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
         field.setPlaceholder(t("settings.model.other.placeholder")).setValue(current).onChange((v) => {
           this.s.roles.llm.model = v.trim()
           this.save()
+          this.levelChoice(account)
         }),
       )
     }
@@ -668,6 +637,32 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
         .setTooltip(t("settings.model.refresh"))
         .onClick(() => inBackground(this.refreshModels(account))),
     )
+  }
+
+  /** How deep the chosen model thinks: the levels it has where they are known, else the usual ones. What is shown is what is sent. */
+  private levelChoice(account: Account): void {
+    const el = this.levelEl
+    el.empty()
+    const preset = presetOfService(serviceDef(account.service)!, account.options)!
+    if (preset.effort === "none") return
+    const known = account.levels?.[this.s.roles.llm.model]
+    const setting = new Setting(el).setName(t("settings.level.name"))
+    if (known?.length === 0 || (!known && preset.effort === "known")) {
+      setting.setDesc(known ? t("settings.level.fixed") : t("settings.level.byService"))
+      return
+    }
+    setting.setDesc(!known ? t("settings.level.unknown") : t("settings.level.desc"))
+    // "none" is stored as "off", which every service has a way to say.
+    const levels = known ?? (preset.effort === "levels" ? COMMON_LEVELS : ["none", ...COMMON_LEVELS])
+    const names: Record<string, string> = { off: t("settings.level.off"), minimal: t("settings.level.minimal"), low: t("settings.level.low"), medium: t("settings.level.medium"), high: t("settings.level.high"), xhigh: t("settings.level.xhigh"), max: t("settings.level.max") }
+    const stored = (level: string | undefined) => (level === "none" ? "off" : (level ?? ""))
+    setting.addDropdown((d) => {
+      for (const level of levels.map(stored)) d.addOption(level, names[level] ?? level)
+      d.setValue(stored(effortToSend(account.llm.effort, levels))).onChange((v) => {
+        account.llm.effort = v
+        this.save()
+      })
+    })
   }
 
   /** Asks the account's service for its models. A failed or missing list falls back to the short list, and the page says which. */

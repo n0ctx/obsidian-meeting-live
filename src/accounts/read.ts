@@ -16,7 +16,8 @@ export function readLlmOptions(raw: unknown, levels: EffortLevels = {}): LlmOpti
   const stored = record(raw)
   const result = { ...DEFAULT_LLM_OPTIONS }
   if (typeof stored.temperature === "number" && Number.isFinite(stored.temperature)) result.temperature = stored.temperature
-  if (stored.effort === "off" || isKnownLevel(stored.effort) || Object.values(levels).some((list) => list.includes(stored.effort as string))) result.effort = stored.effort as string
+  if (stored.effort === "off" || stored.effort === "none") result.effort = "off"
+  else if (isKnownLevel(stored.effort) || Object.values(levels).some((list) => list.includes(stored.effort as string))) result.effort = stored.effort as string
   if (typeof stored.inputLimit === "number" && Number.isFinite(stored.inputLimit)) result.inputLimit = stored.inputLimit
   if (typeof stored.headers === "string") result.headers = stored.headers
   return result
