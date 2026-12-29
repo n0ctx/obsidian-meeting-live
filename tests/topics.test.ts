@@ -169,3 +169,19 @@ test("a conclusion that turns the points around leaves them standing", () => {
   const wrong = acceptArrangement([{ topic: "付款", text: "首笔款项不再支付给供应商，验收报告由双方签字后作废", points: ["1.0", "2.0"] }], topicBoard(stages), trusted)!
   assert.deepEqual(texts(topicBoard(stages, { stages: [1, 2], ...wrong }))[0].slice(2), ["首笔款项支付给供应商", "验收报告由双方签字"])
 })
+
+test("a topic arranged as a single statement keeps it as a point once a later stage replaces it", () => {
+  const stages = [reports(1, ["上市", "明年申报", 1000]), reports(2, ["上市", "推迟到后年申报", 2000])]
+  assert.deepEqual(texts(topicBoard(stages, { stages: [1], topics: [{ topic: "上市", text: "明年申报", t: 1000, unverified: [], ref: "1.0", points: [] }] })), [["上市", "推迟到后年申报", "明年申报"]])
+})
+
+test("a stage stored with a figure flagged that its own lines have in words shows it plain", () => {
+  const stored = (utterances: number[]) => {
+    const meta = meetingMeta()
+    meta.overview = undefined
+    meta.summaries = [stage(1, { utterances, content: { title: "", paragraphs: [{ topic: "", text: "团队 120 人", t: 3200, unverified: ["120"] }], todos: [], open: [] } })]
+    return fakeSession({ meta, transcript: "[00:00:03] 团队一百二十人 ^t3200-5600\n\n[00:00:09] 讨论预算 ^t9100-9900\n\n" }).session.noteSummary().markdown
+  }
+  assert.match(stored([3200]), /团队 120 人/)
+  assert.match(stored([9100]), /团队 ==120== 人/, "said elsewhere in the meeting is not said in this stage")
+})
