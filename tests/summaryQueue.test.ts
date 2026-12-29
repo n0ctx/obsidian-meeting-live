@@ -48,54 +48,68 @@ function setup(reply: (messages: ChatMessage[]) => string) {
   return { session, prompts, options, files }
 }
 
-const isOverview = (messages: ChatMessage[]) => messages[0].content.startsWith("You keep a running overview")
+const isArrange = (messages: ChatMessage[]) => messages[0].content.startsWith("A meeting is over")
+const settle = () => new Promise((r) => setTimeout(r, 0))
+const stageReply = (messages: ChatMessage[]) =>
+  messages[1].content.includes("(00:00:00–")
+    ? '{"title":"收入","topics":[{"topic":"收入","text":"今年收入 3.2 亿元","t":"00:00:01","points":[]},{"topic":"人员","text":"团队 30 人","t":"00:00:01","points":[]}]}'
+    : '{"title":"毛利","topics":[{"topic":"收入","text":"收入 3.2 亿元，毛利率 42%","t":"00:05:02","points":[{"text":"毛利率 42%","t":"00:05:02"}]}]}'
 
-test("each finished stage is merged into the overview, which the next stage sees as context", async () => {
-  let overviews = 0
-  const { session, prompts, options, files } = setup((messages) => {
-    if (!isOverview(messages)) return '{"title":"阶段","paragraphs":[{"topic":"收入","text":"收入 3.2 亿元","t":"00:00:01"}],"todos":[],"open":[]}'
-    overviews++
-    return `{"paragraphs":[{"topic":"经营","text":"第 ${overviews} 版概览","t":"00:00:01"}],"todos":[{"text":"核对口径"}],"open":[]}`
-  })
+test("each stage moves its topics on one board, which the next stage sees; the meeting's end arranges it, once", async () => {
+  const { session, prompts, options, files } = setup((messages) => (isArrange(messages) ? '{"topics":[{"topic":"团队","text":"团队 30 人","points":["p3"]},{"topic":"经营","text":"收入 3.2 亿元，毛利率 42%","points":["p1","p2"]}]}' : stageReply(messages)))
+  session.meta.status = "recording"
   await session.runQueue()
-  assert.deepEqual(prompts.map(isOverview), [false, true, false, true])
-  assert.deepEqual(options.map((o) => o?.json), [true, true, true, true], "stage summaries and overviews ask for a JSON reply")
+  await settle()
+  assert.deepEqual(prompts.map(isArrange), [false, false], "one request a stage while the meeting runs")
+  assert.match(prompts[1][1].content, /Board so far [^\n]*\n收入 \(0 points\): 今年收入 3\.2 亿元\n人员 \(0 points\): 团队 30 人\n/)
+  assert.deepEqual(options.map((o) => o?.json), [true, true])
   assert.ok(options.every((o) => typeof o?.usage === "function"), "and their usage is counted")
-  assert.match(prompts[2][1].content, /overview so far \(context only\):\n经营: 第 1 版概览 \[00:00:01\]/)
-  assert.match(prompts[3][1].content, /Current overview:\n经营: 第 1 版概览[^]*New stage summaries:\nStage 2 /)
-  assert.deepEqual(session.meta.overview?.stages, [1, 2])
-  assert.equal(session.meta.overview?.content?.paragraphs[0].text, "第 2 版概览")
-  await new Promise((r) => setTimeout(r, 0))
+  const live = files["访谈.md"]
+  assert.match(live, /^```\n\n%% meeting-live-summary m-1 %%\n\nAI 阶段摘要 · 截至 10:00 · /m)
+  const link = (at: string) => `[[m/原始转写#${at}]]`
+  assert.ok(live.includes([
+    "#### 刚更新 · 05:00–10:00",
+    "- **收入**：收入 3.2 亿元，毛利率 42%",
+    `    - 毛利率 42% ${link("^t302000-305000|05:02")} ^m-1-t302000`,
+    "",
+    "#### 其他主题",
+    `- **人员**：团队 ==30== 人 ${link("^t1000-4000|00:01")} ^m-1-t1000`,
+  ].join("\n")), live)
+  assert.match(live, /^### 收入\n\n- 今年收入 3\.2 亿元 \[\[/m, "what the replaced conclusion said and the new one does not stays, below")
+  assert.match(live, /%% \/meeting-live-summary m-1 %%\n\n我的速记\n$/)
+  assert.match(files["m/原始转写.md"], /^\[\[访谈#\^m-1-t1000\|00:00:01\]\] 今年收入/m)
+  assert.match(files["m/原始转写.md"], /^\[\[访谈#\^m-1-t302000\|00:05:02\]\] 毛利率/m)
+
+  session.meta.status = "ended"
+  await session.runQueue()
+  await session.runQueue()
+  await settle()
+  assert.deepEqual(prompts.map(isArrange), [false, false, true])
   const note = files["访谈.md"]
-  assert.match(note, /^```\n\n%% meeting-live-summary m-1 %%\n\nAI 阶段摘要 · 截至 10:00 · /m)
-  assert.ok(note.indexOf("- **经营**：第 2 版概览") < note.indexOf("### 阶段 · "))
-  assert.ok(note.lastIndexOf("### 阶段 · ") < note.indexOf("%% /meeting-live-summary m-1 %%"))
-  assert.match(note, /%% \/meeting-live-summary m-1 %%\n\n我的速记\n$/)
-  assert.equal(note.match(/AI 阶段摘要/g)?.length, 1)
-  // The first line of each stage carries its anchor; the transcript times point at the stage or point citing them.
-  assert.match(note, /^\*\*收入\*\* \[\[[^\]]*\]\]\n收入 3\.2 亿元 \^m-1-s1$/m)
-  assert.match(files["m/原始转写.md"], /^\[\[访谈#\^m-1-s1\|00:00:01\]\] 今年收入/m)
-  assert.match(files["m/原始转写.md"], /^\[\[访谈#\^m-1-s2\|00:05:02\]\] 毛利率/m)
+  assert.ok(note.indexOf("### 团队") < note.indexOf("### 经营"), "in the order the model chose")
+  assert.doesNotMatch(note, /刚更新|其他主题|### 收入|### 人员/)
+  assert.deepEqual(session.meta.arrangement?.stages, [1, 2])
 })
 
-test("a failed overview update keeps the previous overview and a retry merges every stage left out", async () => {
-  let fail = false
-  const { session, prompts } = setup((messages) => {
-    if (!isOverview(messages)) return '{"title":"","paragraphs":[{"topic":"收入","text":"收入 3.2 亿元"}],"todos":[],"open":[]}'
+test("a failed arrangement leaves the board and says why; asking again arranges it, and a later stage folds in", async () => {
+  let fail = true
+  const { session, files } = setup((messages) => {
+    if (!isArrange(messages)) return stageReply(messages)
     if (fail) throw new Error("网络中断")
-    fail = true
-    return '{"paragraphs":[{"topic":"经营","text":"第一版"}],"todos":[],"open":[]}'
+    return '{"topics":[{"topic":"经营与团队","text":"收入 3.2 亿元","points":["p1","p2","p3"]}]}'
   })
-  await session.runQueue()
-  assert.deepEqual(session.meta.overview?.stages, [1])
-  assert.equal(session.meta.overview?.error, "网络中断")
-  assert.equal(session.meta.overview?.content?.paragraphs[0].text, "第一版")
-  assert.deepEqual(session.overviewBacklog.map((s) => s.index), [2])
+  session.meta.status = "ended"
 
+
+  await session.runQueue()
+  await settle()
+  assert.equal(session.meta.arrangement?.error, "网络中断")
+  assert.deepEqual(session.arrangeBacklog.map((s) => s.index), [1, 2])
+  assert.match(files["访谈.md"], /^### 收入\n/m)
   fail = false
-  const before = prompts.length
-  await session.updateOverview()
-  assert.equal(prompts.length, before + 1)
-  assert.deepEqual(session.meta.overview?.stages, [1, 2])
-  assert.equal(session.meta.overview?.error, undefined)
+  await session.arrangeTopics()
+  await settle()
+  assert.equal(session.meta.arrangement?.error, undefined)
+  assert.deepEqual(session.arrangeBacklog, [])
+  assert.match(files["访谈.md"], /^### 经营与团队\n/m)
 })

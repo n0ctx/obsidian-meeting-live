@@ -46,10 +46,10 @@ test("summaries still pending when a meeting is loaded are not sent without cons
   assert.equal(llmCalls.count, 0)
   assert.equal(session.meta.summaries[0].status, "pending")
   assert.equal(session.llmConsented, false)
-  // The overview is not merged either.
+  // Nor are the topics arranged.
   const done = fakeSession({ consented: false })
-  done.session.meta.overview = { stages: [] }
-  await done.session.updateOverview()
+  done.session.meta.summaries[0].content = { title: "", layout: "topics", paragraphs: [{ topic: "预算", text: "收入 3 亿", unverified: [], points: [] }], todos: [], open: [] }
+  await done.session.arrangeTopics()
   assert.equal(done.llmCalls.count, 0)
 })
 

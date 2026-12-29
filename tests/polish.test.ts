@@ -162,7 +162,7 @@ const kind = (messages: ChatMessage[]) => {
   const system = messages[0].content
   if (system.startsWith("You tidy")) return "polish"
   if (system.startsWith("You check")) return "names"
-  return system.startsWith("You keep a running overview") ? "overview" : "summary"
+  return system.startsWith("A meeting is over") ? "arrange" : "summary"
 }
 const SUMMARY = '{"title":"阶段","paragraphs":[{"topic":"收入","text":"收入三亿","t":"00:00:01"}],"todos":[],"open":[]}'
 const TIDIED = '{"lines":[{"n":1,"text":"蓝箭今年收入预计三亿。"},{"n":3,"text":"张帆说产能还要扩，扩到十亿。"}]}'
@@ -197,7 +197,7 @@ function setup(cleanup: TranscriptCleanup, polish: () => string = () => TIDIED, 
         options?.usage?.({ input: 100, cached: 60, output: 10, reasoning: 0 })
         if (kind(messages) === "polish") return polish()
         if (kind(messages) === "names") return '{"fixes":[]}'
-        return kind(messages) === "overview" ? '{"paragraphs":[],"todos":[],"open":[]}' : SUMMARY
+        return SUMMARY
       },
     }),
   } as unknown as SessionEnv
@@ -283,7 +283,7 @@ test("a long window is tidied in parts of at most 120 lines, numbered from 1 in 
 test("set to off nothing is asked before the summary; set to names only the names check runs", async () => {
   const off = setup("off")
   await off.session.runQueue()
-  assert.deepEqual(off.asked.map((a) => a.kind), ["summary", "overview"])
+  assert.deepEqual(off.asked.map((a) => a.kind), ["summary"])
   const names = setup("names")
   await names.session.runQueue()
   assert.deepEqual(names.asked.map((a) => a.kind).slice(0, 2), ["names", "summary"])

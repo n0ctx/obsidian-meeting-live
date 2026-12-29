@@ -5,7 +5,7 @@ import type { MeetingMeta, SummaryRecord } from "../../src/meeting/types.ts"
 import { DEFAULT_SETTINGS, type MeetingLiveSettings } from "../../src/settings.ts"
 
 export const TRANSCRIPT =
-  "[00:00:03] 收入 3 亿，毛利 40% ^t3200-5600\n\n" + "[00:00:09] 讨论预算 ^t9100-9900\n\n" + "[00:00:20] 渠道进展 ^t20000-21000\n\n"
+  "[00:00:03] 收入 3 亿，毛利 42% ^t3200-5600\n\n" + "[00:00:09] 讨论预算 ^t9100-9900\n\n" + "[00:00:20] 渠道进展 ^t20000-21000\n\n"
 
 export const stage = (index: number, partial: Partial<SummaryRecord>): SummaryRecord => ({ index, startMs: 0, endMs: 30_000, trigger: "auto", status: "done", attempts: 1, utterances: [3200, 9100], ...partial })
 

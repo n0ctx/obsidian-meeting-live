@@ -125,7 +125,7 @@ const talk: Utterance[] = [
 ]
 
 test("summaries and minutes name the speakers in the note language and warn the model about the labels", () => {
-  const stage = (lang: "zh" | "en") => buildSummaryMessages("周会", "", { startMs: 0, endMs: 60_000 }, talk, [], undefined, lang)[1].content
+  const stage = (lang: "zh" | "en") => buildSummaryMessages("周会", "", { startMs: 0, endMs: 60_000 }, talk, [], [], lang)[1].content
   assert.match(stage("zh"), /^\[00:00:01\] 说话人 1：收入三亿$/m)
   assert.match(stage("zh"), /^\[00:00:04\] 说话人 2：毛利四成$/m)
   assert.match(stage("en"), /^\[00:00:04\] Speaker 2: 毛利四成$/m)
@@ -138,7 +138,7 @@ test("summaries and minutes name the speakers in the note language and warn the 
 
 test("a transcript without speakers reaches the model exactly as before", () => {
   const plain = talk.map(({ speaker: _speaker, ...u }) => u)
-  const [, stage] = buildSummaryMessages("周会", "", { startMs: 0, endMs: 60_000 }, plain, [], undefined)
+  const [, stage] = buildSummaryMessages("周会", "", { startMs: 0, endMs: 60_000 }, plain, [], [])
   assert.doesNotMatch(stage.content, /speaker label|说话人/)
   assert.match(stage.content, /^\[00:00:01\] 收入三亿$/m)
   const [, minutes] = buildMinutesMessages("", { title: "周会", date: "d", utterances: plain, summaries: [], notes: [] })
@@ -162,7 +162,7 @@ test("the label a speaker adds counts towards the size of a part when the minute
       target: "fake",
       inputLimit: limit,
       complete: async (messages) => {
-        if (!messages[0].content.startsWith("You summarize one stage")) return "纪要"
+        if (!messages[0].content.startsWith("You keep the summary of a meeting")) return "纪要"
         maps.push(messages[1].content.split("\n").filter((l) => /^\[\d\d:\d\d:\d\d\] /.test(l)).length)
         assert.ok(messagesTokens(messages) <= limit, "a part must fit whatever the labels add")
         return JSON.stringify({ title: "", paragraphs: [{ topic: "", text: "概述", t: "00:00:00" }], todos: [], open: [] })

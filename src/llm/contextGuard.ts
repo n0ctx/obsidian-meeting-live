@@ -56,7 +56,7 @@ function parts(utterances: Utterance[], budget: number, lang: MinutesInput["lang
 /** One part of the transcript as a few timestamped lines. A reply that cannot be parsed is kept whole at the part's start. */
 async function condensePart(llm: LlmClient, input: MinutesInput, part: Utterance[], options: GuardOptions): Promise<Utterance[]> {
   const window = { startMs: part[0].startMs, endMs: part[part.length - 1].endMs }
-  const text = await llm.complete(buildSummaryMessages(input.title, options.focus, window, part, [], undefined, input.lang), { json: true })
+  const text = await llm.complete(buildSummaryMessages(input.title, options.focus, window, part, [], [], input.lang), { json: true })
   const content = parseSummary(text, part)
   return content ? summaryUtterances(content, window.startMs) : [{ startMs: window.startMs, endMs: window.startMs, text: text.trim() }]
 }
@@ -72,7 +72,7 @@ export async function writeMinutes(llm: LlmClient, prompt: string, input: Minute
 
   // What every request carries whatever happens to the transcript: the prompt and the manual notes, plus room for the condensed text.
   const fixed = messagesTokens(build([], [], true))
-  const system = messagesTokens(buildSummaryMessages(input.title, options.focus, { startMs: 0, endMs: 0 }, [], [], undefined))
+  const system = messagesTokens(buildSummaryMessages(input.title, options.focus, { startMs: 0, endMs: 0 }, [], [], []))
   const budget = Math.floor((limit - system - WRAPPER_TOKENS) * PART_SHARE)
   if (fixed + MIN_PART_TOKENS > limit || budget < MIN_PART_TOKENS) throw tooSmall(limit)
 

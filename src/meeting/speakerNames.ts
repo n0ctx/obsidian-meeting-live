@@ -152,8 +152,9 @@ export function nameContent(content: SummaryContent, names: Map<string, string>)
   if (names.size === 0) return content
   const point = <T extends SummaryPoint>(p: T): T => ({ ...p, text: nameSpeakers(p.text, names) })
   return {
+    ...content,
     title: nameSpeakers(content.title, names),
-    paragraphs: content.paragraphs.map((p) => ({ ...point(p), topic: nameSpeakers(p.topic, names) })),
+    paragraphs: content.paragraphs.map((p) => ({ ...point(p), topic: nameSpeakers(p.topic, names), ...(p.points && { points: p.points.map(point) }) })),
     todos: content.todos.map(point),
     open: content.open.map(point),
   }

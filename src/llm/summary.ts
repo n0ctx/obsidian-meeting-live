@@ -1,54 +1,54 @@
 import { tr, uiLang, type Lang } from "../i18n/index.ts"
 import { hasSpeakers, labelledText, labelPattern, speakerName } from "../meeting/speakers.ts"
 import { formatClock, parseClock, type MeetingMeta, type SummaryContent, type SummaryParagraph, type SummaryPoint, type SummaryRecord, type Utterance } from "../meeting/types.ts"
+import { topicPieces, type BoardTopic, type ProposedTopic } from "../meeting/topics.ts"
 import type { ChatMessage } from "./client.ts"
+import { spokenNumbers } from "./spokenNumbers.ts"
 
-export const DEFAULT_SUMMARY_FOCUS = `Focus on the questions discussed, decisions and conclusions, action items, key numbers and dates, and disagreements or uncertainties.`
+/** The default up to 1.1; a setting that still holds it follows the new default. */
+export const OLD_SUMMARY_FOCUS = `Focus on the questions discussed, decisions and conclusions, action items, key numbers and dates, and disagreements or uncertainties.`
+export const DEFAULT_SUMMARY_FOCUS = `Focus on decisions and conclusions, the conditions attached to them, key numbers and dates, changes from what was said before, and disagreements.`
 
-const SHAPE = `{"title":"","paragraphs":[{"topic":"","text":"","t":"00:00:00"}],"todos":[{"text":"","t":"00:00:00"}],"open":[{"text":"","t":"00:00:00"}]}`
+const STAGE_CONTRACT = `You keep the summary of a meeting while it runs. It is a board: one entry per topic, each with a conclusion (where the topic stands now) and points (the facts behind it). Every few minutes you get the raw speech-to-text of the latest stretch and report which topics it moved. Your reader glances at the board during the meeting, and relies on it afterwards without having been there.
 
-const STAGE_CONTRACT = `You summarize one stage of a meeting from its raw speech-to-text transcript. Each line starts with a [timestamp].
+Each transcript line starts with a [timestamp]. Report only what the "Current stage" transcript says. The board and the previous stage are context: do not repeat what they already contain.
 
-Summarize only the "Current stage" transcript. The overview and previous stage are context: use them to see what this stage continues, but do not restate what they already cover.
+How to report:
+- One entry per topic that moved, usually one to three. When it continues a topic on the board, copy that topic's name exactly. Start a new topic for a new subject, and also when a topic already has more than ten points and this is a separate matter within it. Give a new topic a name of two to eight words (at most 12 Chinese characters) that says what the matter is, not what kind of talk it was.
+- "text" is the conclusion: one sentence of at most 40 Chinese characters or 25 words, stating where the whole topic stands now: it replaces the conclusion on the board, so what still holds there stays in it. If one sentence cannot cover both, the new matter is a topic of its own. State the answer, amount, decision or status itself. Never describe the conversation: not "they discussed payment terms", but "First payment is 30%, the rest after acceptance".
+- "points" are what is new in this stage: usually two or three, up to five when much was said, each one fact in at most 40 Chinese characters or 25 words. Together they keep every fact, figure, date, reason, condition and exception that a reader would miss. Do not repeat the conclusion. When the stage adds a single fact, put it in "text" and leave "points" empty.
+- Put a condition or exception in the same sentence as what it limits.
+- When something said earlier is revised, say so with both values ("raised from 25% to 30%").
 
-Write one paragraph per topic, in the order discussed; usually one to three. A paragraph explains what was discussed and how it fits together: the situation and figures reported, the judgments, forecasts and reasons given, and any decision or conclusion reached. Write connected prose, not a string of fragments. Make clear by wording which parts were reported as fact and which are someone's judgment, forecast or decision. Keep each paragraph under about 150 Chinese characters or 100 words; if a topic needs more, split it into sub-topics.
-
-Then list separately:
-- todos: commitments made in this stage: a concrete action that someone said they, or a named party, will take (follow up, send, visit, prepare, decide). The company's ongoing plans, strategies and directions ("keep pushing", "explore", "invest more") are not to-dos: report them in the paragraph. Include the owner and deadline only if stated.
-- open: questions raised and left unanswered that someone would need to follow up on, and real disagreements; a point the speaker simply did not elaborate on is not one
+Who says it:
+- Write the matter itself. Leave out "the speaker said", "it was mentioned", "they believe".
+- Name the party only where the reader needs it: when sides differ, when one side offers or asks and the other has not agreed, or when someone commits to something.
+- A question, guess or suggestion is not an answer. Do not report it as a fact; if it was answered, report the answer.
+- Keep apart what is done, agreed, planned and expected: a trial is not a purchase, a proposal is not an agreement.
 
 Rules:
 - Use only what the transcript says. Do not invent names, numbers or conclusions, and do not add your own suggestions.
-- Keep plans, forecasts and estimates marked as such.
-- Keep numbers and units exactly as spoken.
-- Skip small talk and filler.
-- Do not point out likely speech-recognition errors.
-- "t": copy the timestamp of the line where the paragraph's topic starts, or of the line supporting the to-do or question.
-- "topic" names the paragraph's subject in a few words; "title" names what this stage is about.
-- Leave a list empty when nothing applies.
+- Write numbers in digits with their unit, with the value as spoken.
+- Leave out small talk, repeated examples and likely speech-recognition errors; do not comment on them. When nothing of substance was said, return an empty "topics".
+- "t": copy the timestamp of the transcript line that supports the conclusion or the point.
 - Write in the same language as the transcript.
 
 Output one JSON object only, no code fences:
-${SHAPE}`
+{"title":"what this stage is about, a few words","topics":[{"topic":"","text":"","t":"00:00:00","points":[{"text":"","t":"00:00:00"}]}]}`
 
-/** How long the overview may grow: it is an index above the stage summaries, so it stays short however long the meeting runs. */
-export const OVERVIEW_LIMITS = { topics: 10, todos: 5, open: 5, lineChars: 45, lineWords: 30 }
+const ARRANGE_CONTRACT = `A meeting is over. Its points were noted down by topic while it ran, so topics may overlap, be split up, or hold points that belong elsewhere. Put them in the order that a colleague who was not there can read once and understand.
 
-const OVERVIEW_CONTRACT = `You keep a running overview of a meeting in progress. You get the current overview and the summaries of new stages; return the updated overview of the whole meeting so far.
-
-- Organize by topic, not by time. Fold each new point into the topic it belongs to, or add a topic. Merge topics that turn out to be the same. At most ${OVERVIEW_LIMITS.topics} topics: merge related ones until they fit.
-- Each paragraph is an index entry, not a summary: one line of at most 30 Chinese characters or 20 words that says what the topic is about and where it stands now (decided, pending, blocked, in progress). Give at most one key figure. Never list features, examples, reasons or sub-points, never copy or shorten the stage paragraphs: the stage summaries keep all of that and sit right below the overview. When a later stage revises, decides or answers something, state the latest position.
-- "todos": at most ${OVERVIEW_LIMITS.todos}, the meeting's follow-up commitments, most important first. Keep only concrete actions someone committed to; plans, strategies and directions belong in the topic's line. Merge related actions, and drop those done during the meeting, superseded later, or no longer among the ${OVERVIEW_LIMITS.todos} most important.
-- "open": at most ${OVERVIEW_LIMITS.open}, most important first: unresolved questions someone would need to follow up on, and real disagreements. Drop those settled later and put the answer in the topic's line.
-- Use only what the overview and summaries say. Do not invent names, numbers or conclusions.
-- Keep plans, forecasts and estimates marked as such, and numbers and units exactly as given.
-- "t": copy the [timestamp] where the topic first came up, or of the to-do or question.
+- Group the points by matter. Merge topics about the same matter. Split a topic with more than about eight points when it holds separate matters. Usually four to ten topics.
+- Order topics by how much they matter to the outcome of the meeting, not by when they came up; keep related ones next to each other. Side matters go last.
+- Give every topic a name of two to eight words (at most 12 Chinese characters) that lets a reader find the matter.
+- "text" is the topic's conclusion: one sentence of at most 50 Chinese characters or 30 words, stating where the matter stood at the end of the meeting. Later points override earlier ones. State the answer, amount, decision or status itself, with the condition that limits it; do not describe the conversation.
+- Use only what the points under that topic say, and only figures that appear in them, written the same way. Keep proposals, plans and expectations marked as such.
+- "points" lists the ids of the points that belong to the topic. Use every id exactly once. Do not rewrite points.
 - Speaker labels (the word for speaker and a number) stay exactly as given.
-- "topic" names the entry's subject in a few words. Leave "title" empty.
-- Write in the same language as the summaries.
+- Write in the same language as the points.
 
 Output one JSON object only, no code fences:
-${SHAPE}`
+{"topics":[{"topic":"","text":"","points":["p1","p2"]}]}`
 
 /** One transcript line as the model reads it; a speaker is named in `lang` in front of the text. */
 export function transcriptLine(u: Utterance, lang: Lang = uiLang()): string {
@@ -75,7 +75,7 @@ const stamp = (t: number | undefined) => (t === undefined ? "" : ` [${formatCloc
 
 function contentLines(content: SummaryContent): string[] {
   return [
-    ...content.paragraphs.map((p) => `${p.topic ? `${p.topic}: ` : ""}${p.text}${stamp(p.t)}`),
+    ...content.paragraphs.flatMap((p) => [`${p.topic ? `${p.topic}: ` : ""}${p.text}${stamp(p.t)}`, ...(p.points ?? []).map((point) => `- ${point.text}${stamp(point.t)}`)]),
     ...content.todos.map((p) => `To-do: ${p.text}${stamp(p.t)}`),
     ...content.open.map((p) => `Open: ${p.text}${stamp(p.t)}`),
   ]
@@ -85,7 +85,7 @@ function contentLines(content: SummaryContent): string[] {
 export function summaryUtterances(content: SummaryContent, fallbackMs: number): Utterance[] {
   const at = (t: number | undefined) => t ?? fallbackMs
   return [
-    ...content.paragraphs.map((p) => ({ startMs: at(p.t), endMs: at(p.t), text: `${p.topic ? `${p.topic}: ` : ""}${p.text}` })),
+    ...content.paragraphs.flatMap((p) => [p, ...(p.points ?? [])].map((point) => ({ startMs: at(point.t ?? p.t), endMs: at(point.t ?? p.t), text: `${p.topic ? `${p.topic}: ` : ""}${point.text}` }))),
     ...content.todos.map((p) => ({ startMs: at(p.t), endMs: at(p.t), text: `To-do: ${p.text}` })),
     ...content.open.map((p) => ({ startMs: at(p.t), endMs: at(p.t), text: `Open: ${p.text}` })),
   ].sort((a, b) => a.startMs - b.startMs)
@@ -99,13 +99,13 @@ function stageDigest(s: SummaryRecord): string {
 
 const withFocus = (contract: string, focus: string) => (focus.trim() ? `${contract}\n\nFocus:\n${focus.trim()}` : contract)
 
-export function buildSummaryMessages(title: string, focus: string, window: { startMs: number; endMs: number }, utterances: Utterance[], previous: SummaryRecord[], overview: SummaryContent | undefined, lang: Lang = uiLang(), names?: Map<string, string>): ChatMessage[] {
+export function buildSummaryMessages(title: string, focus: string, window: { startMs: number; endMs: number }, utterances: Utterance[], previous: SummaryRecord[], board: BoardTopic[], lang: Lang = uiLang(), names?: Map<string, string>): ChatMessage[] {
   const last = previous.filter((s) => s.status === "done").at(-1)
   const user = [
     `Meeting: ${title}`,
     "",
-    "Meeting overview so far (context only):",
-    overview ? contentLines(overview).join("\n") : "(none)",
+    "Board so far (context only), one line per topic with its conclusion:",
+    board.length ? board.map((entry) => `${entry.topic} (${entry.points.length} points): ${entry.conclusion.text}`).join("\n") : "(none)",
     "",
     "Previous stage (context only):",
     last ? stageDigest(last) : "(none)",
@@ -120,49 +120,39 @@ export function buildSummaryMessages(title: string, focus: string, window: { sta
   ]
 }
 
-export function buildOverviewMessages(title: string, focus: string, overview: SummaryContent | undefined, stages: SummaryRecord[]): ChatMessage[] {
-  const user = [
-    `Meeting: ${title}`,
-    "",
-    "Current overview:",
-    overview ? contentLines(overview).join("\n") : "(none)",
-    "",
-    "New stage summaries:",
-    stages.map(stageDigest).join("\n\n"),
-  ].join("\n")
-  return [
-    { role: "system", content: withFocus(OVERVIEW_CONTRACT, focus) },
-    { role: "user", content: user },
-  ]
+/** Asks for the board's points regrouped, and the short names the request gives them: `ids.get("p3")` is the point's own ref. */
+export function buildArrangeMessages(title: string, focus: string, board: BoardTopic[]): { messages: ChatMessage[]; ids: Map<string, string> } {
+  const ids = new Map<string, string>()
+  const lines = board.map((entry) => {
+    const points = topicPieces(entry).map(({ ref, point }) => {
+      const id = `p${ids.size + 1}`
+      ids.set(id, ref)
+      return `${id}. ${point.text}${stamp(point.t)}`
+    })
+    return [`Topic: ${entry.topic}`, `Conclusion so far: ${entry.conclusion.text}`, ...points].join("\n")
+  })
+  return {
+    messages: [
+      { role: "system", content: withFocus(ARRANGE_CONTRACT, focus) },
+      { role: "user", content: [`Meeting: ${title}`, "", ...lines.flatMap((l) => [l, ""])].join("\n").trimEnd() },
+    ],
+    ids,
+  }
 }
 
-const HAN = /[\u3400-\u9fff]/
-
-/** A topic line past the index length, with some slack over the limit the prompt states. */
-function tooLong(text: string): boolean {
-  return HAN.test(text) ? [...text.replace(/\s/g, "")].length > OVERVIEW_LIMITS.lineChars : text.split(/\s+/).filter(Boolean).length > OVERVIEW_LIMITS.lineWords
-}
-
-/** Where an overview breaks its limits, worded for the model that is asked to fix it; empty when it keeps them. */
-export function overviewProblems(content: SummaryContent): string[] {
-  const problems: string[] = []
-  const { topics, todos, open } = OVERVIEW_LIMITS
-  if (content.paragraphs.length > topics) problems.push(`There are ${content.paragraphs.length} topics; merge them into at most ${topics}.`)
-  const long = content.paragraphs.filter((p) => tooLong(p.text)).map((p) => p.topic || p.text.slice(0, 12))
-  if (long.length) problems.push(`These topic lines are longer than one index line (at most 30 Chinese characters or 20 words): ${long.join("; ")}.`)
-  if (content.todos.length > todos) problems.push(`There are ${content.todos.length} to-dos; keep at most ${todos}, the most important commitments.`)
-  if (content.open.length > open) problems.push(`There are ${content.open.length} open questions; keep at most ${open}, the most important.`)
-  return problems
-}
-
-/** The follow-up turn that asks the model to bring its overview within the limits. */
-export function overviewRetryMessage(problems: string[]): ChatMessage {
-  return { role: "user", content: ["Your overview breaks the rules:", ...problems.map((p) => `- ${p}`), "", "Return the corrected overview, same JSON shape."].join("\n") }
-}
-
-/** The overview with its lists cut to their limits; the model was asked to rank them, so the first ones are the ones to keep. */
-export function capOverview(content: SummaryContent): SummaryContent {
-  return { ...content, todos: content.todos.slice(0, OVERVIEW_LIMITS.todos), open: content.open.slice(0, OVERVIEW_LIMITS.open) }
+/** The grouping in a reply, its short names turned back into refs; undefined when the reply cannot be read. */
+export function parseArrangement(text: string, ids: Map<string, string>): ProposedTopic[] | undefined {
+  try {
+    const data = extractJson(text) as Record<string, unknown>
+    if (!Array.isArray(data.topics)) return undefined
+    return records(data.topics).map((r) => ({
+      topic: str(r.topic),
+      text: str(r.text),
+      points: (Array.isArray(r.points) ? (r.points as unknown[]) : []).map((p) => ids.get(str(p).toLowerCase()) ?? "").filter(Boolean),
+    }))
+  } catch {
+    return undefined
+  }
 }
 
 const NUMBER = /\d+(?:[.,]\d+)*/g
@@ -179,11 +169,15 @@ const numbersIn = (text: string) => (text.match(NUMBER) ?? []).map((n) => n.repl
 /** A speaker label in a model's text. Its number says who spoke; it is not a figure, and the transcript's text never contains it. */
 const SPEAKER_LABEL = labelPattern("(?!\\d+\\s?[万亿千百%％])\\d{1,2}")
 
-/** Numbers in the text that do not appear as whole numbers in the source, ignoring spaces and thousands separators. */
+/** Numbers in the text that the source has neither as whole digits (ignoring spaces and thousands separators) nor in words. */
 export function unverifiedNumbers(text: string, source: string): string[] {
+  const wanted = numbersIn(text.replace(SPEAKER_LABEL, " "))
+  if (wanted.length === 0) return []
   const haystack = source.replace(/[\s,，]/g, "")
-  const missing = numbersIn(text.replace(SPEAKER_LABEL, " ")).filter((n) => !new RegExp(`(?<![\\d.])${n.replace(/\./g, "\\.")}(?!\\.?\\d)`).test(haystack))
-  return [...new Set(missing)]
+  const missing = wanted.filter((n) => !new RegExp(`(?<![\\d.])${n.replace(/\./g, "\\.")}(?!\\.?\\d)`).test(haystack))
+  if (missing.length === 0) return []
+  const spoken = spokenNumbers(source)
+  return [...new Set(missing.filter((n) => !spoken.has(n) && !spoken.has(String(Number(n)))))]
 }
 
 export interface TextPart {
@@ -232,26 +226,40 @@ const str = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "nu
 
 const records = (v: unknown) => (Array.isArray(v) ? (v as unknown[]) : []).map((x) => (x && typeof x === "object" ? x : { text: x }) as Record<string, unknown>)
 
-/** Parses a stage summary or overview; citations snap to the given utterances and numbers are checked against them. */
-export function parseSummary(text: string, utterances: Utterance[]): SummaryContent | undefined {
+/**
+ * Parses a stage's report; citations snap to the given utterances and numbers are checked against them. A conclusion also takes up
+ * what earlier stages found, so its numbers may come from the board; those that were in doubt there stay in doubt.
+ */
+export function parseSummary(text: string, utterances: Utterance[], board: BoardTopic[] = []): SummaryContent | undefined {
   let data: Record<string, unknown>
   try {
-    const parsed = extractJson(text)
-    if (!parsed || typeof parsed !== "object") return undefined
-    data = parsed as Record<string, unknown>
+    data = extractJson(text) as Record<string, unknown>
   } catch {
     return undefined
   }
-  const source = utterances.map((u) => u.text).join("\n")
+  const known = board.flatMap((entry) => [entry.conclusion, ...entry.points.map((p) => p.point)]).filter((p) => p.unverified.length === 0)
+  const source = [...utterances.map((u) => u.text), ...known.map((p) => p.text)].join("\n")
   const point = (record: Record<string, unknown>): SummaryPoint => {
     const body = str(record.text)
     return { text: body, t: snapTime(record.t, utterances), unverified: unverifiedNumbers(body, source) }
   }
-  const points = (v: unknown) => records(v).map(point).filter((p) => p.text)
-  const paragraphs = records(data.paragraphs)
-    .map((r): SummaryParagraph => ({ topic: str(r.topic), ...point(r) }))
-    .filter((p) => p.text)
-  return { title: str(data.title), paragraphs, todos: points(data.todos), open: points(data.open) }
+  // Some models answer with the key of the layout they know best.
+  const paragraphs = records(data.topics ?? data.paragraphs).flatMap((r): SummaryParagraph[] => {
+    const points = records(r.points).map(point).filter((p) => p.text)
+    const head = point(r)
+    if (!head.text && points.length === 0) return []
+    // Without a conclusion the first point has to stand for it.
+    return [{ topic: str(r.topic), ...(head.text ? head : points.shift()!), points }]
+  })
+  return { title: str(data.title), layout: "topics", paragraphs, todos: [], open: [] }
+}
+
+/** The content with figures no longer in doubt that its transcript has in words; summaries before 1.2 flagged those. */
+export function recheckFigures(content: SummaryContent, source: () => string): SummaryContent {
+  if (!hasUnverified(content)) return content
+  const text = source()
+  const recheck = <T extends SummaryPoint>(p: T): T => (p.unverified.length ? { ...p, unverified: unverifiedNumbers(p.unverified.join(" "), text) } : p)
+  return { ...content, paragraphs: content.paragraphs.map((p) => ({ ...recheck(p), ...(p.points && { points: p.points.map(recheck) }) })), todos: content.todos.map(recheck), open: content.open.map(recheck) }
 }
 
 type LegacyKind = "fact" | "opinion" | "todo" | "open"
@@ -319,7 +327,7 @@ function pointMarkdown(point: SummaryPoint, link: TimeLink): string {
 
 /** Whether any point of the content has a figure the transcript does not contain. */
 export function hasUnverified(content: SummaryContent | undefined): boolean {
-  return !!content && [...content.paragraphs, ...content.todos, ...content.open].some((p) => splitFigures(p).some((part) => part.unverified))
+  return !!content && [...content.paragraphs, ...content.paragraphs.flatMap((p) => p.points ?? []), ...content.todos, ...content.open].some((p) => splitFigures(p).some((part) => part.unverified))
 }
 
 /** Block id to put on a summary line, if any; `first` marks the first line of a stage. */
@@ -349,7 +357,7 @@ function contentMarkdown(content: SummaryContent, link: TimeLink, lang: Lang, le
   }
   for (const p of content.paragraphs) {
     const block = p.topic ? `**${p.topic}**${cite(p.t, link)}\n${pointText(p)}` : pointMarkdown(p, link)
-    lines.push(mark(block, p), "")
+    lines.push(mark(block, p), ...(p.points ?? []).map((point) => mark(`- ${pointMarkdown(point, link)}`, point)), "")
   }
   // A stage with nothing but lists keeps them: the stage's anchor needs a line to sit on.
   if (lists || content.paragraphs.length === 0) lines.push(...listMarkdown(content, link, mark, lang, level))
@@ -373,4 +381,40 @@ export function overviewMarkdown(content: SummaryContent, link: TimeLink, level 
   const topics = content.paragraphs.map((p) => `- ${p.topic ? `**${p.topic}**${tr(lang, "note.topicSep")}` : ""}${pointMarkdown(p, link)}`)
   const mark = (line: string, point: SummaryPoint) => anchored(line, anchor?.(point, false))
   return [...topics, ...(topics.length ? [""] : []), ...listMarkdown(content, link, mark, lang, level)].join("\n")
+}
+
+/** What was just said while the meeting runs: the stage it came in, whose topics are set apart. */
+export interface FreshStage {
+  index: number
+  startMs: number
+  endMs: number
+}
+
+/**
+ * The board as note text: first every topic in a line with where it stands, then the points topic by topic. While the meeting runs
+ * (`fresh`) the topics just updated lead that list with their new points right under them; afterwards each topic below repeats its
+ * conclusion, so it can be read on its own. Every point is written once.
+ */
+export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, anchor: (point: SummaryPoint) => string | undefined, fresh?: FreshStage): string {
+  const name = (entry: BoardTopic) => entry.topic || tr(lang, "note.otherTopic")
+  const line = (point: SummaryPoint) => anchored(`- ${pointMarkdown(point, link)}`, anchor(point))
+  // The points carry the times; a topic that is a single statement carries its own.
+  const conclusion = (entry: BoardTopic) => (entry.points.length ? pointText(entry.conclusion) : anchored(pointMarkdown(entry.conclusion, link), anchor(entry.conclusion)))
+  const isNew = (entry: BoardTopic, piece: BoardTopic["points"][number]) => !!fresh && entry.last === fresh.index && piece.stage === fresh.index
+  const indexed = !!fresh || board.length > 2
+  const indexLines = (entries: BoardTopic[]) =>
+    entries.flatMap((entry) => [`- **${name(entry)}**${tr(lang, "note.topicSep")}${conclusion(entry)}`, ...entry.points.filter((p) => isNew(entry, p)).map((p) => `    ${line(p.point)}`)])
+  const out: string[] = []
+  const updated = board.filter((entry) => fresh && entry.last === fresh.index)
+  if (updated.length) {
+    out.push(`#### ${tr(lang, "note.justNow")} · ${formatClock(fresh!.startMs)}–${formatClock(fresh!.endMs)}`, ...indexLines(updated), "")
+    const others = board.filter((entry) => !updated.includes(entry))
+    if (others.length) out.push(`#### ${tr(lang, "note.otherTopics")}`, ...indexLines(others), "")
+  } else if (indexed) out.push(...indexLines(board), "")
+  for (const entry of board) {
+    const points = entry.points.filter((p) => !isNew(entry, p))
+    if (indexed && points.length === 0) continue
+    out.push(`### ${name(entry)}`, "", ...(fresh ? [] : [conclusion(entry), ""]), ...points.map((p) => line(p.point)), ...(points.length ? [""] : []))
+  }
+  return out.join("\n")
 }

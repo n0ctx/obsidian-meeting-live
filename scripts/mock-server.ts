@@ -113,6 +113,7 @@ const server = createServer(async (req, res) => {
       const user = request.messages.find((m) => m.role === "user")?.content ?? ""
       const lines = [...user.matchAll(/^\[(\d{2}:\d{2}:\d{2})\] (.+)$/gm)].map((m) => ({ t: m[1], text: m[2] }))
       const isSummary = request.messages[0]?.content.includes("Output one JSON object only")
+      const isArrange = request.messages[0]?.content.startsWith("A meeting is over")
       const isPolish = request.messages[0]?.content.startsWith("You tidy")
       const isSpeakers = request.messages[0]?.content.startsWith("You work out who is speaking")
       let content: string
@@ -132,17 +133,19 @@ const server = createServer(async (req, res) => {
           return text && text !== m[2] ? [{ n: Number(m[1]), text }] : []
         })
         content = JSON.stringify({ lines: tidied })
+      } else if (isArrange) {
+        // Everything on one matter, except the last point.
+        const ids = [...user.matchAll(/^(p\d+)\. /gm)].map((m) => m[1])
+        content = JSON.stringify({ topics: [{ topic: "会后整理", text: "要点已按主题整理", points: ids.slice(0, -1) }, { topic: "其余", text: "", points: ids.slice(-1) }] })
       } else if (isSummary) {
         const first = lines[0] ?? { t: "00:00:00", text: "" }
         const last = lines[lines.length - 1] ?? first
         content = JSON.stringify({
           title: "经营情况",
-          paragraphs: [
-            { topic: "经营情况", text: `讨论了${first.text.slice(0, 18)}…等问题，毛利率 45%（测试用错误数字）。`, t: first.t },
-            { topic: "判断", text: last.text.replace(/。$/, ""), t: last.t },
+          topics: [
+            { topic: "经营情况", text: first.text.slice(0, 30), t: first.t, points: [{ text: "毛利率 45%（测试用错误数字）", t: first.t }, { text: "收入为预计值，尚未经审计", t: last.t }] },
+            { topic: `判断 ${lines.length % 3}`, text: last.text.replace(/。$/, ""), t: last.t, points: [] },
           ],
-          todos: [{ text: "财务补充收入口径说明", t: last.t }],
-          open: [{ text: "收入为预计值，尚未经审计", t: last.t }],
         })
       } else {
         content = `1.业务情况\n公司今年收入预计三点二亿元，去年为两亿一千万。\n\n待核实事项\n- 毛利率口径（来源 ${lines[1]?.t ?? "00:00:00"}）`

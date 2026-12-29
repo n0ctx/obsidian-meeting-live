@@ -235,7 +235,7 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
 
   /** After the user agrees to a new model service, what waited for it goes out. */
   async confirmLlm(session: MeetingSession): Promise<void> {
-    await withLlmConsent((kinds) => this.ensureConsent(kinds), () => Promise.all([session.runQueue(), session.updateOverview()]))
+    await withLlmConsent((kinds) => this.ensureConsent(kinds), () => Promise.all([session.runQueue(), session.arrangeTopics()]))
   }
 
   openSettings(addAccount = false): void {

@@ -8,7 +8,8 @@ import { withOne } from "./support/accounts.ts"
 /** The author's 1.0.1 language-model keys, with a Volcengine key beside them as in the real file. */
 const author101 = () => ({ volcApiKeySecret: "volc-api-key", llmBaseUrl: "https://api.deepseek.com", llmModel: "deepseek-flash", llmEffort: "low", llmTemperature: 0.2, llmApiKeySecret: "deepseek-api-key" })
 import { DEFAULT_MINUTES_PROMPT, buildMinutesMessages, stripMeetingBlocks } from "../src/llm/minutes.ts"
-import { DEFAULT_SUMMARY_FOCUS, buildOverviewMessages, buildSummaryMessages, overviewMarkdown, parseSummary, splitFigures, summaryMarkdown, unverifiedNumbers, upgradeSummaries } from "../src/llm/summary.ts"
+import { DEFAULT_SUMMARY_FOCUS, OLD_SUMMARY_FOCUS, buildArrangeMessages, buildSummaryMessages, overviewMarkdown, parseArrangement, parseSummary, recheckFigures, splitFigures, summaryMarkdown, unverifiedNumbers, upgradeSummaries } from "../src/llm/summary.ts"
+import { topicBoard } from "../src/meeting/topics.ts"
 import { dueCutoff, uncovered } from "../src/meeting/schedule.ts"
 import type { MeetingMeta, SummaryRecord, Utterance } from "../src/meeting/types.ts"
 import { setLanguage } from "./support/obsidian.ts"
@@ -18,17 +19,35 @@ const utterances: Utterance[] = [
   { startMs: 65_000, endMs: 70_000, text: "毛利率百分之四十二，在手订单 1.5 亿。" },
 ]
 
-test("summary parsing reads paragraphs and lists, snaps citations, flags unverified numbers, tolerates fences", () => {
-  const raw = '```json\n{"title":"收入与订单","paragraphs":[{"topic":"收入","text":"今年预计收入 3.2 亿元，高于去年","t":"00:00:01"},{"topic":"毛利","text":"毛利率 45%","t":"00:01:06"},{"text":""}],"todos":[{"text":"补充订单周期"}],"open":["在手订单 1.5 亿是否含税"]}\n```'
+test("a stage's report is read by topic: citations snap, unverified numbers are flagged, fences and the older key are tolerated", () => {
+  const raw = '```json\n{"title":"收入与订单","topics":[{"topic":"收入","text":"今年预计收入 3.2 亿元","t":"00:00:01","points":[{"text":"去年 2.1 亿","t":"00:00:02"},{"text":""}]},{"topic":"毛利","text":"毛利率 45%","t":"00:01:06"},{"topic":"订单","text":"","points":["在手 1.5 亿","另有 9 亿"]},{"topic":"空","text":""}],"todos":[{"text":"补充订单周期"}]}\n```'
   const content = parseSummary(raw, utterances)!
   assert.equal(content.title, "收入与订单")
-  assert.deepEqual(content.paragraphs.map((p) => [p.topic, p.t, p.unverified]), [
-    ["收入", 1000, []],
-    ["毛利", 65_000, ["45"]],
+  assert.equal(content.layout, "topics")
+  assert.deepEqual(content.paragraphs, [
+    { topic: "收入", text: "今年预计收入 3.2 亿元", t: 1000, unverified: [], points: [{ text: "去年 2.1 亿", t: 1000, unverified: [] }] },
+    { topic: "毛利", text: "毛利率 45%", t: 65_000, unverified: ["45"], points: [] },
+    // Without a conclusion the first point stands for it.
+    { topic: "订单", text: "在手 1.5 亿", t: undefined, unverified: [], points: [{ text: "另有 9 亿", t: undefined, unverified: ["9"] }] },
   ])
-  assert.deepEqual(content.todos, [{ text: "补充订单周期", t: undefined, unverified: [] }])
-  assert.deepEqual(content.open.map((p) => p.text), ["在手订单 1.5 亿是否含税"])
+  assert.deepEqual([content.todos, content.open], [[], []], "to-dos and questions are no longer kept, but versions before 1.2 read the lists")
+  assert.equal(parseSummary('{"paragraphs":[{"topic":"收入","text":"3.2 亿"}]}', utterances)!.paragraphs[0].text, "3.2 亿")
+  assert.deepEqual(parseSummary('{"title":"","topics":[]}', utterances)!.paragraphs, [])
   assert.equal(parseSummary("抱歉，我无法完成", utterances), undefined)
+})
+
+const stage1: SummaryRecord = {
+  index: 1, startMs: 0, endMs: 60_000, trigger: "auto", status: "done", attempts: 1, utterances: [1000],
+  content: { title: "收入", paragraphs: [{ topic: "收入", text: "收入 3.2 亿", t: 1000, unverified: [] }], todos: [{ text: "核对口径", unverified: [] }], open: [] },
+}
+
+test("a conclusion may take up figures from the board, unless they were in doubt there", () => {
+  const earlier = parseSummary('{"topics":[{"topic":"收入","text":"收入 3.2 亿","points":["毛利率 45%"]}]}', utterances)!
+  const board = topicBoard([{ ...stage1, content: earlier }])
+  const next = (text: string) => parseSummary(JSON.stringify({ topics: [{ topic: "收入", text }] }), [{ startMs: 90_000, endMs: 91_000, text: "就这么定" }], board)!.paragraphs[0].unverified
+  assert.deepEqual(next("收入定为 3.2 亿"), [])
+  assert.deepEqual(next("毛利率定为 45%"), ["45"])
+  assert.deepEqual(next("收入定为 3.5 亿"), ["3.5"])
 })
 
 test("number verification ignores separators but not different or partial numbers", () => {
@@ -38,33 +57,41 @@ test("number verification ignores separators but not different or partial number
   assert.deepEqual(unverifiedNumbers("订单 5 亿", "在手订单 1.5 亿"), ["5"])
 })
 
-const stage1: SummaryRecord = {
-  index: 1, startMs: 0, endMs: 60_000, trigger: "auto", status: "done", attempts: 1, utterances: [1000],
-  content: { title: "收入", paragraphs: [{ topic: "收入", text: "收入 3.2 亿", t: 1000, unverified: [] }], todos: [{ text: "核对口径", unverified: [] }], open: [] },
-}
 
-test("summary prompt asks for topic paragraphs and carries focus, overview, prior stages and timestamps", () => {
-  const overview = { title: "", paragraphs: [{ topic: "经营", text: "全年收入预计增长", t: 1000, unverified: [] }], todos: [], open: [] }
-  const [system, user] = buildSummaryMessages("访谈", "关注订单", { startMs: 60_000, endMs: 120_000 }, utterances.slice(1), [stage1], overview)
-  assert.match(system.content, /one paragraph per topic/)
-  assert.match(system.content, /plans, forecasts and estimates/)
+test("the stage request asks for conclusions with points and carries focus, board, prior stage and timestamps", () => {
+  const board = topicBoard([{ ...stage1, content: { title: "", layout: "topics", paragraphs: [{ topic: "经营", text: "全年收入预计增长", t: 1000, unverified: [], points: [] }], todos: [], open: [] } }])
+  const [system, user] = buildSummaryMessages("访谈", "关注订单", { startMs: 60_000, endMs: 120_000 }, utterances.slice(1), [stage1], board)
+  assert.match(system.content, /"text" is the conclusion/)
+  assert.match(system.content, /copy that topic's name exactly/)
   assert.match(system.content, /关注订单/)
-  assert.match(user.content, /overview so far \(context only\):\n经营: 全年收入预计增长 \[00:00:01\]/)
-  assert.match(user.content, /Stage 1 \(00:00–01:00\) 收入:\n收入: 收入 3\.2 亿 \[00:00:01\]\nTo-do: 核对口径/)
+  assert.match(user.content, /Board so far \(context only\), [^\n]*:\n经营 \(0 points\): 全年收入预计增长\n/)
+  assert.match(user.content, /Stage 1 \(00:00–01:00\) 收入:\n收入: 收入 3\.2 亿 \[00:00:01\]\nTo-do: 核对口径/, "a stage from before 1.2 still reads as context")
   assert.match(user.content, /\[00:01:05\] 毛利/)
-  const [, third] = buildSummaryMessages("访谈", "", { startMs: 120_000, endMs: 180_000 }, [], [stage1, { ...stage1, index: 2, startMs: 60_000, endMs: 120_000 }], overview)
+  const [, third] = buildSummaryMessages("访谈", "", { startMs: 120_000, endMs: 180_000 }, [], [stage1, { ...stage1, index: 2, startMs: 60_000, endMs: 120_000 }], board)
   assert.match(third.content, /Previous stage \(context only\):\nStage 2 /)
   assert.doesNotMatch(third.content, /Stage 1 /)
-  const [, first] = buildSummaryMessages("访谈", "", { startMs: 0, endMs: 60_000 }, utterances, [], undefined)
-  assert.match(first.content, /overview so far \(context only\):\n\(none\)/)
+  const [, first] = buildSummaryMessages("访谈", "", { startMs: 0, endMs: 60_000 }, utterances, [], [])
+  assert.match(first.content, /Board so far [^\n]*:\n\(none\)/)
 })
 
-test("overview prompt merges new stages into the current overview by topic", () => {
-  const [system, user] = buildOverviewMessages("访谈", "关注订单", undefined, [stage1])
-  assert.match(system.content, /Organize by topic, not by time/)
-  assert.match(system.content, /关注订单/)
-  assert.match(user.content, /Current overview:\n\(none\)/)
-  assert.match(user.content, /New stage summaries:\nStage 1 .*\n收入: 收入 3\.2 亿 \[00:00:01\]/)
+test("the arrange request names every point, and its reply is read back to them", () => {
+  const board = topicBoard([{ ...stage1, content: { title: "", layout: "topics", paragraphs: [{ topic: "经营", text: "收入增长", t: 1000, unverified: [], points: [{ text: "收入 3.2 亿", t: 1000, unverified: [] }] }], todos: [], open: [] } }])
+  const { messages, ids } = buildArrangeMessages("访谈", "关注订单", board)
+  assert.match(messages[0].content, /Use every id exactly once/)
+  assert.match(messages[0].content, /关注订单/)
+  assert.match(messages[1].content, /Topic: 经营\nConclusion so far: 收入增长\np1\. 收入 3\.2 亿 \[00:00:01\]\np2\. 收入增长 \[00:00:01\]$/)
+  assert.deepEqual([...ids], [["p1", "1.0.0"], ["p2", "1.0"]])
+  assert.deepEqual(parseArrangement('{"topics":[{"topic":"经营","text":"增长","points":["P2","p9",1]}]}', ids), [{ topic: "经营", text: "增长", points: ["1.0"] }])
+  for (const bad of ["抱歉", '{"paragraphs":[]}', "[]"]) assert.equal(parseArrangement(bad, ids), undefined)
+})
+
+test("figures an older version flagged are no longer in doubt when the transcript has them in words", () => {
+  const point = { text: "毛利率 42%，订单 9 亿", t: 65_000, unverified: ["42", "9"] }
+  const content = { title: "", paragraphs: [{ topic: "", ...point }], todos: [point], open: [] }
+  const checked = recheckFigures(content, () => utterances[1].text)
+  assert.deepEqual([checked.paragraphs[0].unverified, checked.todos[0].unverified], [["9"], ["9"]])
+  assert.deepEqual(content.paragraphs[0].unverified, ["42", "9"], "the stored summary is not touched")
+  assert.equal(recheckFigures({ ...content, paragraphs: [], todos: [] }, () => assert.fail("nothing to check")).paragraphs.length, 0)
 })
 
 test("summary markdown writes topic paragraphs, then to-dos and open questions", () => {
@@ -449,14 +476,14 @@ test("a highlighted figure lands in the note with the whole figure inside the hi
 
 test("the default prompts are in English, say to answer in the transcript's language, and give every limit in characters and in words", () => {
   const han = new RegExp("[\\u3400-\\u9fff]")
-  const stage = buildSummaryMessages("t", "", { startMs: 0, endMs: 1000 }, [], [], undefined)[0].content
-  const overview = buildOverviewMessages("t", "", undefined, [])[0].content
-  for (const prompt of [stage, overview, DEFAULT_MINUTES_PROMPT, DEFAULT_SUMMARY_FOCUS]) assert.doesNotMatch(prompt, han)
-  for (const prompt of [stage, overview, DEFAULT_MINUTES_PROMPT]) assert.match(prompt, /same language as the (transcript|summaries)/)
-  assert.match(stage, /under about 150 Chinese characters or 100 words/)
-  assert.match(overview, /at most 30 Chinese characters or 20 words/)
-  assert.match(overview, /"todos": at most 5, the meeting's follow-up commitments/)
-  assert.match(overview, /"open": at most 5/)
+  const stage = buildSummaryMessages("t", "", { startMs: 0, endMs: 1000 }, [], [], [])[0].content
+  const arrange = buildArrangeMessages("t", "", []).messages[0].content
+  for (const prompt of [stage, arrange, DEFAULT_MINUTES_PROMPT, DEFAULT_SUMMARY_FOCUS]) assert.doesNotMatch(prompt, han)
+  for (const prompt of [stage, arrange, DEFAULT_MINUTES_PROMPT]) assert.match(prompt, /same language as the (transcript|points)/)
+  assert.match(stage, /at most 40 Chinese characters or 25 words/)
+  assert.match(arrange, /at most 50 Chinese characters or 30 words/)
+  assert.equal(loadSettings({ summaryFocus: OLD_SUMMARY_FOCUS }).settings.summaryFocus, DEFAULT_SUMMARY_FOCUS, "the old default follows the new one")
+  assert.equal(loadSettings({ summaryFocus: `${OLD_SUMMARY_FOCUS}\n我们是投资人` }).settings.summaryFocus, `${OLD_SUMMARY_FOCUS}\n我们是投资人`, "the user's own stays")
 })
 
 test("the presets carry what each provider's documentation says: addresses, credential header and whether a key is needed", () => {

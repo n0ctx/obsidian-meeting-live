@@ -15,15 +15,16 @@ import { writeMinutes } from "../llm/contextGuard.ts"
 import { acceptFixes, buildCorrectionMessages, correctionTerms, noTerms, parseFixes } from "../llm/correction.ts"
 import { acceptPolish, buildPolishMessages, parsePolish } from "../llm/polish.ts"
 import { MIN_VOICE_LINES, acceptGuesses, buildGuessMessages, guessBudget, parseGuesses, pickLines } from "../llm/speakerGuess.ts"
-import { buildOverviewMessages, buildSummaryMessages, capOverview, hasUnverified, isEmptySummary, overviewMarkdown, overviewProblems, overviewRetryMessage, parseSummary, summaryMarkdown, type LineAnchor } from "../llm/summary.ts"
+import { boardMarkdown, buildArrangeMessages, buildSummaryMessages, overviewMarkdown, parseArrangement, parseSummary, recheckFigures, summaryMarkdown, unverifiedNumbers, type LineAnchor } from "../llm/summary.ts"
 import type { MeetingLiveSettings } from "../settings.ts"
 import { dueCutoff, uncovered } from "./schedule.ts"
 import { placeCardHeading, placeSummary, rewordedTodos } from "./noteSummary.ts"
 import { noteLang } from "./labels.ts"
-import { nameAt, nameContent, namedText, namesWithin, stretchOf, stretchStarts, voicesOf, withLegend, withNames, type Voice } from "./speakerNames.ts"
+import { nameAt, nameContent, nameSpeakers, namedText, namesWithin, stretchOf, stretchStarts, voicesOf, withLegend, withNames, type Voice } from "./speakerNames.ts"
+import { acceptArrangement, isTopicStage, topicBoard, topicPieces, type BoardTopic } from "./topics.ts"
 import { meetingFile, movedPath, noteName, transcriptFileName, type MeetingStore } from "./store.ts"
 import { audioLine, blockId, gapLine, linkTranscript, parseTranscript, retextTranscript, utteranceLine } from "./transcriptFormat.ts"
-import { formatClock, formatDate, formatDateTime, totalDuration, type AudioFormat, type AudioSegment, type MeetingMeta, type SpeakerGuess, type SpeakerName, type SummaryRecord, type TranscriptGap, type UsageKind, type Utterance } from "./types.ts"
+import { formatClock, formatDate, formatDateTime, totalDuration, type AudioFormat, type AudioSegment, type MeetingMeta, type SpeakerGuess, type SpeakerName, type SummaryPoint, type SummaryRecord, type TranscriptGap, type UsageKind, type Utterance } from "./types.ts"
 
 export interface SessionEnv {
   store: MeetingStore
@@ -96,7 +97,7 @@ export class MeetingSession extends Events {
   saveState: SaveState = "saved"
   savedAt = Date.now()
   minutes: MinutesState = { status: "idle" }
-  overviewRunning = false
+  arranging = false
   /** Asking the model who is speaking. */
   guessing: GuessState = { status: "idle" }
   error: string | undefined
@@ -240,6 +241,8 @@ export class MeetingSession extends Events {
       this.meta.status = "ended"
       await this.saveNow()
       this.emitChange()
+      // The last stage's run arranges the topics; without one (nothing was said since the stage before) they still are to be.
+      void this.runQueue()
       // Goes with the summaries: whoever turned those off does not expect the model to be asked anything on its own.
       if (this.env.settings().autoSummary) void this.guessSpeakers().catch((error) => console.warn("[meeting-live] working out who spoke failed", error))
       void this.syncName()
@@ -781,8 +784,8 @@ export class MeetingSession extends Events {
       // Records wait as pending, not failed, while consent is missing: nothing is lost, and they run once the user agrees.
       for (let record = this.nextPending(); record && this.llmConsented; record = this.nextPending()) {
         await this.runSummary(record)
-        await this.updateOverview()
       }
+      if (this.meta.status === "ended") await this.arrangeTopics()
     } catch (error) {
       // Callers start the queue and do not wait for it; what a record's own handling missed is logged, not an unhandled rejection.
       console.error("[meeting-live]", error)
@@ -811,10 +814,13 @@ export class MeetingSession extends Events {
     this.trigger("summary")
     try {
       await this.cleanWindow(record, items)
-      const messages = buildSummaryMessages(this.meta.title, this.env.settings().summaryFocus, record, items, previous, this.meta.overview?.content, this.noteLang, namesWithin(this.meta, items))
+      const board = topicBoard(previous, this.meta.arrangement)
+      const messages = buildSummaryMessages(this.meta.title, this.env.settings().summaryFocus, record, items, previous, board, this.noteLang, namesWithin(this.meta, items))
       const text = await llm.complete(messages, { json: true })
-      const content = parseSummary(text, items)
+      const content = parseSummary(text, items, board)
       record.content = content
+      // A stage summarized anew has other points than the ones that were arranged.
+      if (this.meta.arrangement?.stages.includes(record.index)) this.meta.arrangement = undefined
       record.raw = content ? undefined : text
       record.status = "done"
       record.error = undefined
@@ -884,47 +890,37 @@ export class MeetingSession extends Events {
     }
   }
 
-  /** Completed stage summaries not yet merged into the overview. */
-  get overviewBacklog(): SummaryRecord[] {
-    const merged = new Set(this.meta.overview?.stages ?? [])
-    return this.meta.summaries.filter((s) => s.status === "done" && !merged.has(s.index))
+  /** Stages whose points are still where the meeting put them, not regrouped. */
+  get arrangeBacklog(): SummaryRecord[] {
+    const arranged = new Set(this.meta.arrangement?.stages ?? [])
+    return this.meta.summaries.filter((s) => isTopicStage(s) && s.content!.paragraphs.length > 0 && !arranged.has(s.index))
   }
 
-  /** Merges completed stages into the overview; on failure keeps the previous overview and records the error. */
-  async updateOverview(): Promise<void> {
-    if (this.overviewRunning || this.overviewBacklog.length === 0) return
-    this.overviewRunning = true
+  /**
+   * Once the meeting is over, has the model regroup its points by topic, most important first. It only sorts them: every point stays, and
+   * a conclusion with a figure its points do not have is not taken. On failure the board stays as it is, with the reason.
+   */
+  async arrangeTopics(): Promise<void> {
+    if (this.arranging || this.arrangeBacklog.length === 0) return
+    const llm = this.llmFor("overview")
+    if (llm.problem || !this.llmConsented) return
+    this.arranging = true
+    this.trigger("summary")
+    const stages = this.meta.summaries.filter(isTopicStage).map((s) => s.index)
+    const before = this.meta.arrangement
     try {
-      for (let stages = this.overviewBacklog; stages.length; stages = this.overviewBacklog) {
-        const llm = this.llmFor("overview")
-        if (llm.problem || !this.llmConsented) return
-        const overview = this.meta.overview ?? { stages: [] }
-        const merged = [...overview.stages, ...stages.map((s) => s.index)].sort((a, b) => a - b)
-        const substantive = stages.filter((s) => !s.content || !isEmptySummary(s.content))
-        if (substantive.length === 0) {
-          this.meta.overview = { ...overview, stages: merged }
-          continue
-        }
-        this.trigger("summary")
-        try {
-          const messages = buildOverviewMessages(this.meta.title, this.env.settings().summaryFocus, overview.content, substantive)
-          const text = await llm.complete(messages, { json: true })
-          let content = parseSummary(text, this.utterances)
-          if (!content) throw new Error(t("session.overviewUnreadable"))
-          // An overview past its limits gets one chance to fix itself; what is still over is cut to the lists' limits.
-          const problems = overviewProblems(content)
-          if (problems.length) {
-            const retry = await llm.complete([...messages, { role: "assistant", content: text }, overviewRetryMessage(problems)], { json: true }).catch(() => "")
-            content = parseSummary(retry, this.utterances) ?? content
-          }
-          this.meta.overview = { stages: merged, content: capOverview(content), createdAt: new Date().toISOString(), model: llm.model }
-        } catch (error) {
-          this.meta.overview = { ...overview, error: (error as Error).message }
-          return
-        }
-      }
+      const board = topicBoard(this.meta.summaries, before)
+      const { messages, ids } = buildArrangeMessages(this.meta.title, this.env.settings().summaryFocus, board)
+      // A short exchange on one matter is in order as it is.
+      const proposed = board.length === 1 && ids.size <= 8 ? board.map((b) => ({ topic: b.topic, text: b.conclusion.text, points: topicPieces(b).map((p) => p.ref) })) : parseArrangement(await llm.complete(messages, { json: true }), ids)
+      const accepted = proposed && acceptArrangement(proposed, board, (text, sources) => unverifiedNumbers(text, sources.join("\n")).length === 0)
+      if (!accepted) throw new Error(t("session.arrangeUnreadable"))
+      // A stage summarized anew in the meantime took the arrangement back; what was sorted here no longer fits it.
+      if (this.meta.arrangement === before) this.meta.arrangement = { stages, ...accepted, createdAt: new Date().toISOString(), model: llm.model }
+    } catch (error) {
+      this.meta.arrangement = { ...(this.meta.arrangement ?? { stages: [], topics: [] }), error: (error as Error).message }
     } finally {
-      this.overviewRunning = false
+      this.arranging = false
       this.trigger("summary")
       await this.saveNow()
       void this.publishSummary()
@@ -943,9 +939,9 @@ export class MeetingSession extends Events {
   }
 
   /**
-   * The note section holding the overview and every finished stage (empty until a stage is done),
-   * and the block each transcript line links back to: the point citing it, else its stage.
-   * To-dos and open questions are listed once, under the overview; a stage the overview does not cover yet lists its own.
+   * The note section holding the summary (empty until a stage is done), and the block each transcript line links back to: the point
+   * citing it, else the last point before it in its stage. The board by topic comes first; stages from before 1.2, and replies that
+   * could not be read, follow as they were written, with their overview.
    */
   noteSummary(speakers = this.meta.speakers): { markdown: string; anchors: Map<number, string> } {
     const anchors = new Map<number, string>()
@@ -953,35 +949,75 @@ export class MeetingSession extends Events {
     if (done.length === 0) return { markdown: "", anchors }
     const lang = this.noteLang
     const link = (ms: number) => this.summaryLink(ms)
-    const overview = this.meta.overview?.content && nameContent(this.meta.overview.content, namesWithin({ ...this.meta, speakers }, this.utterances))
-    const covered = new Set(overview ? this.meta.overview?.stages : [])
+    const wording = done.map((s) => this.named(s, speakers))
+    const board = this.board(wording, speakers)
     const cited = new Set<number>()
-    const anchorFor = (stage?: string): LineAnchor => (point, first) => {
+    const claim = (t: number | undefined, id: string | undefined) => {
+      if (t === undefined || !id || cited.has(t)) return
+      cited.add(t)
+      anchors.set(t, id)
+    }
+    const pointAnchor = (point: SummaryPoint | undefined) => {
       const t = point?.t === undefined ? undefined : Math.round(point.t)
-      const fresh = t !== undefined && !cited.has(t)
-      const id = first && stage ? stage : fresh ? `${this.id}-t${t}` : undefined
-      if (fresh && id) {
-        cited.add(t)
-        anchors.set(t, id)
-      }
+      const id = t !== undefined && !cited.has(t) ? `${this.id}-t${t}` : undefined
+      claim(t, id)
       return id
     }
-    // The stages claim their lines first, the overview's to-dos and questions take what is left, whichever comes first in the note.
-    const stages = done.map((s) => {
+    const topics = boardMarkdown(board, link, lang, pointAnchor, this.isLive ? done.at(-1) : undefined)
+    for (const s of wording.filter(isTopicStage)) {
+      const own = s.utterances.filter((ms) => cited.has(ms)).sort((a, b) => a - b)
+      for (const ms of s.utterances) {
+        const near = own.filter((c) => c <= ms).at(-1) ?? own[0]
+        if (near !== undefined && !anchors.has(ms)) anchors.set(ms, anchors.get(near)!)
+      }
+    }
+    const older = wording.filter((s) => !isTopicStage(s))
+    const old = this.olderSummary(older, speakers, link, (s) => {
       const stage = `${this.id}-s${s.index}`
       for (const ms of s.utterances) if (!anchors.has(ms)) anchors.set(ms, stage)
-      return summaryMarkdown(this.named(s, speakers), link, "###", anchorFor(stage), lang, !covered.has(s.index))
-    })
-    const index = overview ? overviewMarkdown(overview, link, "####", lang, anchorFor()) : ""
-    const unverified = hasUnverified(overview) || done.some((s) => hasUnverified(s.content))
+      return (point, first) => {
+        if (!first) return pointAnchor(point)
+        claim(point?.t === undefined ? undefined : Math.round(point.t), stage)
+        return stage
+      }
+    }, pointAnchor)
+    const body = [...(topics ? [topics] : []), ...old]
+    if (body.length === 0) body.push(tr(lang, "note.emptyMeeting"), "")
+    const unverified = /==/.test(body.join("\n"))
     const through = formatClock(Math.max(...done.map((s) => s.endMs)))
-    const markdown = [tr(lang, "note.summaryHead", through), "", ...(index ? [index] : []), ...stages, tr(lang, "note.summaryFoot", unverified)].join("\n")
+    const markdown = [tr(lang, "note.summaryHead", through), "", ...body, tr(lang, "note.summaryFoot", unverified)].join("\n")
     return { markdown, anchors }
+  }
+
+  /** The board as it is to be read: what was just talked about first while the meeting runs, as arranged once that is done. */
+  private board(stages: SummaryRecord[], speakers: SpeakerName[] | undefined): BoardTopic[] {
+    const names = namesWithin({ ...this.meta, speakers }, this.utterances)
+    const word = (text: string) => nameSpeakers(text, names)
+    const arrangement = this.meta.arrangement && { ...this.meta.arrangement, topics: this.meta.arrangement.topics.map((a) => ({ ...a, topic: word(a.topic), text: word(a.text) })) }
+    const board = topicBoard(stages, arrangement)
+    const arranged = new Set(this.meta.arrangement?.stages)
+    const moved = (b: BoardTopic) => (arranged.has(b.last) ? 0 : b.last)
+    return board.sort((a, b) => moved(b) - moved(a))
+  }
+
+  /** Stages in the layouts before 1.2, under the overview those versions kept. */
+  private olderSummary(stages: SummaryRecord[], speakers: SpeakerName[] | undefined, link: (ms: number) => string, anchorFor: (s: SummaryRecord) => LineAnchor, pointAnchor: LineAnchor): string[] {
+    if (stages.length === 0) return []
+    const lang = this.noteLang
+    const stored = this.meta.overview?.content
+    const overview = stored && nameContent(recheckFigures(stored, () => this.utterances.map((u) => u.text).join("\n")), namesWithin({ ...this.meta, speakers }, this.utterances))
+    const covered = new Set(overview ? this.meta.overview?.stages : [])
+    // The stages claim their lines first, the overview's to-dos and questions take what is left, whichever comes first in the note.
+    const written = stages.map((s) => summaryMarkdown(s, link, "###", anchorFor(s), lang, !covered.has(s.index)))
+    return [...(overview ? [overviewMarkdown(overview, link, "####", lang, pointAnchor)] : []), ...written]
   }
 
   /** The stage worded with the names of who spoke in it. */
   private named(s: SummaryRecord, speakers = this.meta.speakers): SummaryRecord {
-    return s.content ? { ...s, content: nameContent(s.content, namesWithin({ ...this.meta, speakers }, this.utterances, s.startMs, s.endMs)) } : s
+    if (!s.content) return s
+    const keys = new Set(s.utterances)
+    const content = recheckFigures(s.content, () => this.utterances.filter((u) => keys.has(Math.round(u.startMs))).map((u) => u.text).join("\n"))
+    return { ...s, content: nameContent(content, namesWithin({ ...this.meta, speakers }, this.utterances, s.startMs, s.endMs)) }
   }
 
   /** Writes the summaries into the meeting's note, right below its block, and links each transcript time back to them. */

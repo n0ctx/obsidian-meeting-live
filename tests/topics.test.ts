@@ -1,0 +1,136 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { spokenNumbers } from "../src/llm/spokenNumbers.ts"
+import { unverifiedNumbers } from "../src/llm/summary.ts"
+import { acceptArrangement, covered, topicBoard, topicPieces } from "../src/meeting/topics.ts"
+import type { SummaryRecord, TopicArrangement } from "../src/meeting/types.ts"
+import { fakeSession, meetingMeta, stage } from "./support/labelFixtures.ts"
+
+const p = (text: string, t?: number, unverified: string[] = []) => ({ text, t, unverified })
+type Report = [topic: string, text: string, t: number, ...points: [string, number][]]
+const reports = (index: number, ...topics: Report[]): SummaryRecord =>
+  stage(index, { utterances: topics.flatMap(([, , t, ...points]) => [t, ...points.map((x) => x[1])]), content: { title: "", layout: "topics", paragraphs: topics.map(([topic, text, t, ...points]) => ({ topic, ...p(text, t), points: points.map(([x, at]) => p(x, at)) })), todos: [], open: [] } })
+const texts = (board: ReturnType<typeof topicBoard>) => board.map((b) => [b.topic, b.conclusion.text, ...b.points.map((x) => x.point.text)])
+const trusted = (text: string, sources: string[]) => unverifiedNumbers(text, sources.join("\n")).length === 0
+
+test("figures said in words are found, in every form they are written in", () => {
+  const cases: Record<string, string> = {
+    五十人: "50", 零二星: "02 2", 一百二十天: "120", 两亿: "2", 三点二亿: "3.2", 百分之四十二: "42", 百分之百: "100", 三万五: "35000 3.5", 一千二: "1200", 一百零二: "102",
+    一亿两千万: "1.2 12000", 一亿三千: "1.3", 三四十个: "30 40", 十五六个: "15 16", 五六个: "5 6", 二零二六年: "2026", 二六年: "2026", "28年": "2028", 八成: "80", 三成五: "35", 两年半: "2.5", 三点半: "3 30",
+    零点八三: "0.83", 三千五百万: "3500 0.35", "1亿2000万": "1.2", 一百二三十: "120 130", 一万零五十: "10050", 两三千万: "2000 3000", 三点二十: "3 20", 一半: "50", 幺三八: "138",
+  }
+  for (const [said, wanted] of Object.entries(cases)) for (const n of wanted.split(" ")) assert.ok(spokenNumbers(said).has(n), `${n} from ${said}: ${[...spokenNumbers(said)]}`)
+})
+
+test("figures that were not said stay in doubt", () => {
+  assert.deepEqual(unverifiedNumbers("毛利率 45%", "毛利率百分之四十二"), ["45"])
+  assert.deepEqual(unverifiedNumbers("120 天", "一百零二天"), ["120"])
+  assert.deepEqual(unverifiedNumbers("50 人", "十五个人"), ["50"])
+  assert.deepEqual(unverifiedNumbers("100 台", "百分之五，千万别，十分好，几十个，万一"), ["100"])
+  assert.deepEqual(unverifiedNumbers("10 台", "十分好，几十个"), ["10"])
+  assert.deepEqual(unverifiedNumbers("3.5 亿", "三万五千"), [])
+  assert.deepEqual(unverifiedNumbers("6.5 亿", "三万五千"), ["6.5"])
+})
+
+test("stages that move a topic update its conclusion and add their points; what the old conclusion alone said stays", () => {
+  const board = topicBoard([
+    reports(1, ["付款", "首笔 25%，由甲方提出", 1000]),
+    reports(2, ["交付", "年底前交付", 2000, ["分三批交付", 2100]], ["付款", "首笔提高到 30%", 3000, ["尾款在验收后付", 3100]]),
+    reports(3, ["付 款", "首笔 30%，尾款在验收后付", 4000]),
+  ])
+  assert.deepEqual(texts(board), [
+    ["付款", "首笔 30%，尾款在验收后付", "首笔 25%，由甲方提出", "首笔提高到 30%", "尾款在验收后付"],
+    ["交付", "年底前交付", "分三批交付"],
+  ])
+  assert.deepEqual(board.map((b) => b.last), [3, 2])
+})
+
+test("a statement counts as said only with its numbers and its negation", () => {
+  assert.equal(covered("首笔付款比例是 30%", ["首笔付款比例是 30%，尾款在验收后付"]), true)
+  assert.equal(covered("首笔付款比例是 25%", ["首笔付款比例是 30%，尾款在验收后付"]), false)
+  const long = "对方不同意在年底之前把全部剩余款项一次付清并且要求重新讨论整个付款安排"
+  assert.equal(covered(long, [long.replace("不", "")]), false)
+  assert.equal(covered(long, [long]), true)
+})
+
+const board = () =>
+  topicBoard([
+    reports(1, ["付款", "首笔 30%", 1000, ["首笔原为 25%", 1100], ["尾款在验收后付", 1200]], ["上市", "计划明年申报", 1500]),
+    reports(2, ["付款条件", "验收以书面为准", 2000]),
+  ])
+
+test("the model's grouping cannot lose, repeat or invent a point", () => {
+  const all = board().flatMap(topicPieces).map((x) => x.ref).sort()
+  const accepted = acceptArrangement([
+    { topic: "空", text: "没有要点", points: ["9.9"] },
+    { topic: "付款与验收", text: "首笔 30%，尾款在书面验收后付", points: ["1.0.0", "1.0.0", "2.0"] },
+    { topic: "重复", text: "又一次", points: ["2.0"] },
+  ], board(), trusted)!
+  assert.deepEqual(accepted.topics.map((t) => t.topic), ["付款与验收", "上市"], "a topic without points goes; one left out whole keeps its own place")
+  const shown = topicBoard([reports(1, ["付款", "首笔 30%", 1000, ["首笔原为 25%", 1100], ["尾款在验收后付", 1200]], ["上市", "计划明年申报", 1500]), reports(2, ["付款条件", "验收以书面为准", 2000])], { stages: [1, 2], ...accepted })
+  assert.deepEqual(texts(shown), [
+    ["付款与验收", "首笔 30%，尾款在书面验收后付", "首笔原为 25%", "尾款在验收后付", "验收以书面为准"],
+    ["上市", "计划明年申报"],
+  ])
+  assert.ok(all.includes("1.0"), "the conclusion was offered as a point, and went once the new one said it")
+  assert.equal(acceptArrangement([{ topic: "x", text: "y", points: ["7.7"] }], board(), trusted), undefined)
+})
+
+test("a conclusion with a figure its points do not have is not taken", () => {
+  const { topics } = acceptArrangement([{ topic: "付款", text: "首笔 35%", points: ["1.0", "1.0.0", "1.0.1", "2.0"] }, { topic: "上市", text: "明年一定上市", points: ["1.1"] }], board(), trusted)!
+  assert.equal(topics[0].text, "验收以书面为准", "the latest conclusion the stages gave stands")
+  assert.equal(topics[1].text, "计划明年申报", "a single point speaks for itself")
+})
+
+const live = (status: "recording" | "ended", arrangement?: TopicArrangement) => {
+  const meta = { ...meetingMeta(), status, overview: undefined, arrangement, summaries: [reports(1, ["预算", "收入 3 亿", 3200], ["渠道", "渠道待定", 9100]), reports(2, ["渠道", "渠道进展顺利", 20000, ["三家已签约", 20000]])] }
+  return fakeSession({ meta })
+}
+
+/** The note's summary without links and ids. */
+const shown = (s: ReturnType<typeof live>) => s.session.noteSummary().markdown.replace(/ \[\[[^\]]*\]\]| \^m-[\w-]+$/gm, "").split("\n").filter(Boolean).slice(1, -1)
+
+test("while the meeting runs the topics just talked about lead with their new points; the older points follow by topic", () => {
+  assert.deepEqual(shown(live("recording")), ["#### 刚更新 · 00:00–00:30", "- **渠道**：渠道进展顺利", "    - 三家已签约", "#### 其他主题", "- **预算**：收入 3 亿", "### 渠道", "- 渠道待定"])
+  const quiet = live("recording")
+  quiet.session.meta.summaries.push(reports(3))
+  assert.deepEqual(shown(quiet), ["- **渠道**：渠道进展顺利", "- **预算**：收入 3 亿", "### 渠道", "- 渠道待定", "- 三家已签约"], "nothing new: every point is in its place")
+})
+
+test("afterwards the conclusions come first, then each topic with its conclusion and points, as arranged", () => {
+  const topics = [
+    { topic: "收入", text: "收入 3 亿", unverified: [], ref: "1.0", points: [] },
+    { topic: "渠道", text: "渠道已通", unverified: [], points: ["1.1", "2.0.0"] },
+    { topic: "签约", text: "渠道进展顺利", unverified: [], ref: "2.0", points: [] },
+  ]
+  assert.deepEqual(shown(live("ended", { stages: [1, 2], topics })), ["- **收入**：收入 3 亿", "- **渠道**：渠道已通", "- **签约**：渠道进展顺利", "### 渠道", "渠道已通", "- 渠道待定", "- 三家已签约"])
+  assert.deepEqual(shown(live("ended", { stages: [1, 2], topics: topics.slice(0, 2) })), ["### 收入", "收入 3 亿", "### 渠道", "渠道已通", "- 渠道待定", "- 三家已签约"], "two topics need no list of their own")
+  assert.deepEqual(shown(live("recording", { stages: [1], topics: topics.slice(0, 1) })).slice(0, 5), ["#### 刚更新 · 00:00–00:30", "- **渠道**：渠道进展顺利", "    - 三家已签约", "#### 其他主题", "- **收入**：收入 3 亿"], "resumed: what is new since then moves up")
+})
+
+test("every transcript line links to a block in the note: the point citing it, else the one before it", () => {
+  const { session } = live("ended")
+  session.meta.summaries[0].utterances = [3000, 3200, 5000, 9100]
+  const { markdown, anchors } = session.noteSummary()
+  const ids = [...markdown.matchAll(/ \^(m-[\w-]+)$/gm)].map((m) => m[1])
+  assert.equal(new Set(ids).size, ids.length)
+  for (const id of anchors.values()) assert.ok(ids.includes(id), id)
+  assert.deepEqual([3000, 3200, 5000, 9100].map((t) => anchors.get(t)?.split("-").at(-1)), ["t3200", "t3200", "t3200", "t9100"])
+})
+
+test("a meeting begun before 1.2 and resumed keeps its old summary below the new topics", () => {
+  const meta = meetingMeta()
+  meta.status = "recording"
+  meta.summaries.push(reports(5, ["渠道", "渠道已签约", 20000]))
+  const { markdown, anchors } = fakeSession({ meta }).session.noteSummary()
+  assert.ok(markdown.indexOf("#### 刚更新") < markdown.indexOf("#### 待办"))
+  assert.match(markdown, /- \[ \] 补数据/)
+  const ids = [...markdown.matchAll(/ \^(m-[\w-]+)$/gm)].map((m) => m[1])
+  assert.equal(new Set(ids).size, ids.length)
+  for (const id of anchors.values()) assert.ok(ids.includes(id), id)
+})
+
+test("stages with nothing of substance say so once", () => {
+  const meta = { ...meetingMeta(), overview: undefined, summaries: [reports(1), reports(2)] }
+  assert.match(fakeSession({ meta }).session.noteSummary().markdown, /^到目前为止没有可提炼的实质内容。$/m)
+})

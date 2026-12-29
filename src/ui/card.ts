@@ -375,7 +375,7 @@ export class MeetingCard extends MarkdownRenderChild {
       if (!session.llmProblem) {
         const failed = session.meta.summaries.filter((s) => s.status === "failed").length
         if (failed) chips.push({ icon: "triangle-alert", text: failed > 1 ? t("card.chip.summariesFailed", failed) : t("card.chip.summaryFailed"), tone: "warn" })
-        else if (session.meta.overview?.error && !session.overviewRunning) chips.push({ icon: "triangle-alert", text: t("card.chip.overviewFailed"), tone: "warn" })
+        else if (session.meta.arrangement?.error && !session.arranging) chips.push({ icon: "triangle-alert", text: t("card.chip.arrangeFailed"), tone: "warn" })
       }
       const guesses = session.isLive ? 0 : session.openGuesses.length
       if (guesses) chips.push({ icon: "users", text: t("card.chip.guesses", guesses), tone: "info", action: () => inBackground(this.host.openSpeakers(session)) })
@@ -527,21 +527,21 @@ export class MeetingCard extends MarkdownRenderChild {
       actions.push([t("card.alert.confirm"), () => inBackground(this.host.confirmLlm(session))])
     } else if (!session.llmProblem) {
       const failed = session.meta.summaries.filter((s) => s.status === "failed")
-      const overview = session.meta.overview
-      const backlog = session.overviewBacklog.length
+      const arrangement = session.meta.arrangement
+      const backlog = session.arrangeBacklog.length
       if (failed.length) {
         tone = "warn"
         const last = failed[failed.length - 1]
         text = failed.length > 1 ? t("card.alert.summariesFailed", failed.length, last.error ?? t("common.unknownError")) : t("card.alert.summaryFailed", last.index, last.error ?? t("common.unknownError"))
         actions.push([t("common.retry"), () => this.withLlm(() => failed.forEach((s) => session.retrySummary(s.index)))])
-      } else if (overview?.error && !session.overviewRunning) {
+      } else if (arrangement?.error && !session.isLive && !session.arranging) {
         tone = "warn"
-        text = t("card.alert.overviewFailed", overview.error)
-        actions.push([t("common.retry"), () => this.withLlm(() => session.updateOverview())])
-      } else if (backlog > 0 && !session.isLive && !session.overviewRunning && session.meta.summaries.every((s) => s.status === "done" || s.status === "failed")) {
+        text = t("card.alert.arrangeFailed", arrangement.error)
+        actions.push([t("common.retry"), () => this.withLlm(() => session.arrangeTopics())])
+      } else if (backlog > 0 && !session.isLive && !session.arranging && session.meta.summaries.every((s) => s.status === "done" || s.status === "failed")) {
         tone = "warn"
         text = t("card.alert.backlog", backlog)
-        actions.push([t("card.alert.merge"), () => this.withLlm(() => session.updateOverview())])
+        actions.push([t("card.alert.arrange"), () => this.withLlm(() => session.arrangeTopics())])
       }
     }
     const guesses = session.isLive ? [] : session.openGuesses

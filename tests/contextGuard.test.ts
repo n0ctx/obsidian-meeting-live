@@ -11,7 +11,7 @@ const meeting = (count: number, chars = 40): Utterance[] =>
 
 const input = (utterances: Utterance[], extra: Partial<MinutesInput> = {}): MinutesInput => ({ title: "访谈", date: "2026-10-27", utterances, summaries: [], notes: [], ...extra })
 
-const isMap = (messages: ChatMessage[]) => messages[0].content.startsWith("You summarize one stage")
+const isMap = (messages: ChatMessage[]) => messages[0].content.startsWith("You keep the summary of a meeting")
 
 /** Answers condensing requests with one point per part, citing the part's first line, and records every request. */
 function fakeLlm(limit: number, options: { map?: (messages: ChatMessage[]) => string; reduce?: string } = {}) {
@@ -90,14 +90,14 @@ test("condensed lines keep the timestamps of the lines they cite, and an unreada
     map: (messages) => {
       const stamps = [...messages[1].content.matchAll(/^\[(\d\d:\d\d:\d\d)\] /gm)].map((m) => m[1])
       if (stamps[0] === "00:00:00") return "抱歉，我无法完成这个请求"
-      return JSON.stringify({ title: "", paragraphs: [{ topic: "", text: "中段要点", t: stamps[2] }], todos: [{ text: "跟进订单", t: stamps[1] }], open: [{ text: "口径未定" }] })
+      return JSON.stringify({ title: "", topics: [{ topic: "订单", text: "中段要点", t: stamps[2], points: [{ text: "跟进订单", t: stamps[1] }, { text: "口径未定" }] }] })
     },
   })
   await writeMinutes(llm, "提示", input(meeting(120)), { focus: "" })
   const body = reduces()[0].messages[1].content
   assert.match(body, /\[00:00:00\] 抱歉，我无法完成这个请求/)
-  assert.match(body, /\[\d\d:\d\d:\d\d\] To-do: 跟进订单/)
-  assert.match(body, /\[\d\d:\d\d:\d\d\] Open: 口径未定/)
+  assert.match(body, /\[\d\d:\d\d:\d\d\] 订单: 跟进订单/)
+  assert.match(body, /\[\d\d:\d\d:\d\d\] 订单: 口径未定/)
   // Citations land on transcript lines: every stamp in the condensed text is the start of a real line.
   const real = new Set(meeting(120).map((u) => formatClock(u.startMs, true)))
   const cited = [...body.split("## Transcript (condensed)")[1].matchAll(/^\[(\d\d:\d\d:\d\d)\]/gm)].map((m) => m[1])

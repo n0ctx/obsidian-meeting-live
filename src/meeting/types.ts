@@ -50,18 +50,43 @@ export interface SummaryPoint {
 export interface SummaryParagraph extends SummaryPoint {
   /** What the paragraph is about, in a few words. */
   topic: string
+  /** With `layout: "topics"` the text is where the topic stands, and these are the points behind it. */
+  points?: SummaryPoint[]
 }
 
 export interface SummaryContent {
   title: string
+  /** Stages since 1.2 report by topic (see topics.ts). Absent for older ones, which are prose and are shown as they were written. */
+  layout?: "topics"
   /** One paragraph per topic, in the order discussed. */
   paragraphs: SummaryParagraph[]
+  /** Only in older summaries; written empty since, because versions before 1.2 read them. */
   todos: SummaryPoint[]
-  /** Disagreements and questions left unanswered. */
+  /** Disagreements and questions left unanswered; as `todos`, only in older summaries. */
   open: SummaryPoint[]
 }
 
-/** Running picture of the whole meeting, updated as stage summaries complete. */
+/** The points of the meeting regrouped once it is over; points are named by their place in the stages (see topics.ts). */
+export interface TopicArrangement {
+  /** Indexes of the stages whose points are in it; later stages are folded in as they come. */
+  stages: number[]
+  topics: {
+    topic: string
+    /** Where the topic stands. */
+    text: string
+    t?: number
+    unverified: string[]
+    /** The one point the topic consists of, when its text is that point. */
+    ref?: string
+    points: string[]
+  }[]
+  /** Why the latest attempt failed; the grouping before it stays. */
+  error?: string
+  createdAt?: string
+  model?: string
+}
+
+/** Running overview that versions before 1.2 kept above the stages; still shown for their meetings. */
 export interface MeetingOverview {
   /** Indexes of the stage summaries merged into the overview. */
   stages: number[]
@@ -138,6 +163,7 @@ export interface MeetingMeta {
   gaps: TranscriptGap[]
   summaries: SummaryRecord[]
   overview?: MeetingOverview
+  arrangement?: TopicArrangement
   /** Timeline position up to which automatic summary windows have been cut. */
   lastCutoffMs: number
   asrLogIds: string[]

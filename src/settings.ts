@@ -1,7 +1,7 @@
 import type { LlmConfig } from "./llm/client.ts"
 import { presetById } from "./llm/presets.ts"
 import { DEFAULT_MINUTES_PROMPT } from "./llm/minutes.ts"
-import { DEFAULT_SUMMARY_FOCUS } from "./llm/summary.ts"
+import { DEFAULT_SUMMARY_FOCUS, OLD_SUMMARY_FOCUS } from "./llm/summary.ts"
 import type { AudioFormat } from "./meeting/types.ts"
 import { seedConsent } from "./consent.ts"
 import { isAsrLanguage, type AsrLanguage } from "./asr/language.ts"
@@ -96,6 +96,7 @@ export function loadSettings(raw: unknown): LoadedSettings {
     const value = stored[key]
     if (typeof value === typeof DEFAULT_SETTINGS[key]) (settings as unknown as Record<string, unknown>)[key] = value
   }
+  if (settings.summaryFocus === OLD_SUMMARY_FOCUS) settings.summaryFocus = DEFAULT_SUMMARY_FOCUS
   if (!isAsrLanguage(settings.asrLanguage)) settings.asrLanguage = DEFAULT_SETTINGS.asrLanguage
   if (!isTranscriptCleanup(settings.transcriptCleanup)) settings.transcriptCleanup = DEFAULT_SETTINGS.transcriptCleanup
   // Notes written by 1.0.x are in Chinese whatever the interface language, so settings from before the choice existed keep writing

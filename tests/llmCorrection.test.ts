@@ -46,7 +46,7 @@ function setup(fixes: () => string, hotwords = "蓝箭\n章帆") {
       complete: async (messages: ChatMessage[]) => {
         prompts.push(messages)
         if (isCorrection(messages)) return fixes()
-        return messages[0].content.startsWith("You keep a running overview") ? '{"paragraphs":[],"todos":[],"open":[]}' : SUMMARY
+        return SUMMARY
       },
     }),
   } as unknown as SessionEnv

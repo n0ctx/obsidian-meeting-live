@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { AsrStreamer } from "../src/asr/streamer.ts"
 import { AsrError, type AsrConnectionHandlers } from "../src/asr/contract.ts"
-import { buildSummaryMessages, hasUnverified, parseSummary, splitFigures, unverifiedNumbers } from "../src/llm/summary.ts"
+import { buildSummaryMessages, hasUnverified, splitFigures, unverifiedNumbers } from "../src/llm/summary.ts"
 import { acceptGuesses, buildGuessMessages, parseGuesses, pickLines } from "../src/llm/speakerGuess.ts"
 import { placeSummary, rewordedTodos, summaryRegion } from "../src/meeting/noteSummary.ts"
 import { MeetingSession, type SessionEnv } from "../src/meeting/session.ts"
@@ -18,7 +18,7 @@ const names = (entries: Record<string, string>) => new Map(Object.entries(entrie
 // ---------------------------------------------------------------- numbers of speakers are not figures
 
 test("a speaker's number is not a figure to check, and a real figure beside it still is", () => {
-  assert.deepEqual(unverifiedNumbers("说话人3提出投资2亿", "提出投资两亿"), ["2"])
+  assert.deepEqual(unverifiedNumbers("说话人3提出投资2亿", "提出投资"), ["2"])
   assert.deepEqual(unverifiedNumbers("Speaker 3 agreed", "agreed"), [])
   assert.deepEqual(unverifiedNumbers("说话人1、3认为可行", "可行"), [])
   assert.deepEqual(unverifiedNumbers("smart speaker 300万台", "音箱"), ["300"])
@@ -185,10 +185,10 @@ test("a long meeting sends the lines that show who is who, within the budget", (
 })
 
 test("the summary request says who is identified and asks for labels all the same; the guess request lists what to find", () => {
-  const request = buildSummaryMessages("会", "", { startMs: 0, endMs: 9000 }, TALK, [], undefined, "zh", names({ "2": "林总" }))[1].content
+  const request = buildSummaryMessages("会", "", { startMs: 0, endMs: 9000 }, TALK, [], [], "zh", names({ "2": "林总" }))[1].content
   assert.match(request, /说话人 2 = 林总/)
   assert.match(request, /说话人 2：好的/)
-  assert.doesNotMatch(buildSummaryMessages("会", "", { startMs: 0, endMs: 9000 }, TALK, [], undefined, "zh")[1].content, /identified so far/)
+  assert.doesNotMatch(buildSummaryMessages("会", "", { startMs: 0, endMs: 9000 }, TALK, [], [], "zh")[1].content, /identified so far/)
   const [asked, named] = [voices().filter((v) => v.id === "2"), voices().filter((v) => v.id === "3").map((v) => ({ ...v, name: "何青" }))]
   const guess = buildGuessMessages("会", TALK, asked, named, ["远景"], "zh")[1].content
   assert.match(guess, /Known names: 远景/)
@@ -204,7 +204,8 @@ function meeting(reply: (kind: string) => string | Error = () => '{"speakers":[]
   files.set("m/会 原始转写.md", "---\nmeeting: m-1\n---\n\n> [!info] 转写\n\n![[a.ogg]]\n\n" + lines.map((u) => utteranceLine(u, "会")).join(""))
   files.set("会.md", "我的速记\n\n### 录音\n```meeting-live\nid: m-1\n```\n")
   const requests: string[] = []
-  const content = parseSummary('{"title":"说话人 2 汇报","paragraphs":[{"topic":"收入","text":"说话人2称今年收入两个亿","t":"00:00:07"}],"todos":[{"text":"说话人 2 下周给报表","t":"00:00:09"}],"open":[]}', lines)!
+  // As versions before 1.2 stored it, with a to-do.
+  const content: SummaryContent = { title: "说话人 2 汇报", paragraphs: [{ topic: "收入", text: "说话人2称今年收入两个亿", t: 7000, unverified: [] }], todos: [{ text: "说话人 2 下周给报表", t: 9000, unverified: [] }], open: [] }
   const full = {
     version: 1, id: "m-1", title: "会", name: "会", notePath: "会.md", createdAt: "2026-12-29T10:00:00+08:00", updatedAt: "", status: "ended", segments: [segment(0)], gaps: [], lastCutoffMs: 60_000, asrLogIds: ["a"], minutes: [],
     summaries: [{ index: 1, startMs: 0, endMs: 60_000, trigger: "final", status: "done", attempts: 1, utterances: lines.map((u) => u.startMs), content }],
