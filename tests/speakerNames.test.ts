@@ -54,6 +54,7 @@ test("labels in a summary read as names, in either language, and only whole labe
 
 test("a name cannot carry note syntax", () => {
   assert.equal(cleanName(" [[林总]]\n==x== ^id #tag "), "林总 x id tag")
+  assert.equal(cleanName("说话人 3"), "", "it would read as another voice")
 })
 
 // ---------------------------------------------------------------- stretches
@@ -114,6 +115,11 @@ test("a tick follows its to-do through naming, renaming and clearing, however al
   assert.deepEqual(reword("- [x] 说话人1发材料\n- [ ] 说话人2发材料", "- [ ] 说话人1发材料\n- [ ] 说话人2发材料", "- [ ] 方宁发材料\n- [ ] 林总发材料"), ["- [x] 方宁发材料", "- [ ] 林总发材料"], "two people with one task")
   assert.deepEqual(reword("- [x] 林总发材料\n- [ ] 周总发材料", "- [ ] 林总发材料\n- [ ] 周总发材料", "- [ ] 周总发材料\n- [ ] 林总发材料"), ["- [x] 周总发材料", "- [ ] 林总发材料"], "names given the wrong way round and swapped")
   assert.deepEqual(reword("- [x] 林总下周给报表", "- [ ] 林总下周给报表", "- [ ] 说话人 2（林总）下周给报表"), ["- [x] 说话人 2（林总）下周给报表"])
+  for (const added of ["说话人2约行长（周五前）[[t|00:01]] ^m-1-t9", "说话人2约行长 [[t|00:01]] ^m-1-t9 ✅ 2026-12-29"]) {
+    assert.deepEqual(reword(`- [x] ${added}`, "- [ ] 说话人2约行长 [[t|00:01]] ^m-1-t9", "- [ ] 林总约行长 [[t|00:01]] ^m-1-t9"), ["- [x] 林总约行长 [[t|00:01]] ^m-1-t9"], added)
+    assert.match(placeSummary(note(`- [x] ${added}`), "m-1", "- [ ] 说话人2约行长 [[t|00:01]] ^m-1-t9\n- [ ] 新的一条")!.text, /- \[x\] 说话人2约行长/, "also when no name changed")
+  }
+  assert.doesNotMatch(placeSummary(note("- [x] 发报表给银行"), "m-1", "- [ ] 发报表")!.text, /\[x\]/, "one that only begins alike")
   const other = placeSummary(note("- [x] 给林总发报表"), "m-1", "- [ ] 给周总发报表")!
   assert.doesNotMatch(other.text, /\[x\]/, "another task is not the ticked one")
 })

@@ -3,23 +3,26 @@ import { inBackground } from "../background.ts"
 import { t } from "../i18n/index.ts"
 import { MIN_VOICE_LINES } from "../llm/speakerGuess.ts"
 import type { MeetingSession } from "../meeting/session.ts"
-import { namedText, stretchesUnsure, type Voice } from "../meeting/speakerNames.ts"
-import { formatClock, type SpeakerGuess, type Utterance } from "../meeting/types.ts"
+import { cleanName, MAX_NAME, namedText, stretchesUnsure, type Voice } from "../meeting/speakerNames.ts"
+import { formatClock, type SpeakerGuess, type SpeakerName, type Utterance } from "../meeting/types.ts"
 import { speakerChip } from "./speakerChip.ts"
 
 class NameSuggest extends AbstractInputSuggest<string> {
   private readonly input: HTMLInputElement
   private readonly names: string[]
+  private readonly others: string[]
 
-  constructor(app: App, input: HTMLInputElement, names: string[]) {
+  constructor(app: App, input: HTMLInputElement, names: string[], others: string[]) {
     super(app, input)
     this.input = input
     this.names = names
+    this.others = others
   }
 
   protected getSuggestions(query: string): string[] {
     const q = query.trim().toLowerCase()
-    return this.names.filter((n) => n.toLowerCase().includes(q) && n !== query).slice(0, 8)
+    // Someone from another meeting is offered once typing begins; before that the list would be of people who are not here.
+    return [...new Set(q ? [...this.names, ...this.others] : this.names)].filter((n) => n.toLowerCase().includes(q) && n !== query).slice(0, 8)
   }
 
   renderSuggestion(name: string, el: HTMLElement): void {
@@ -34,8 +37,10 @@ class NameSuggest extends AbstractInputSuggest<string> {
 }
 
 export interface SpeakersOptions {
-  /** Names to offer while typing: the note's, and those given in other meetings. */
+  /** Names to offer: those of this meeting and its note. */
   names: string[]
+  /** Names given in other meetings. */
+  others: string[]
   /** The voice to start at. */
   focus?: { id: string; from: number }
   /** Asks about the model service if needed, then has the model propose names. False when the user declined. */
@@ -46,6 +51,9 @@ export interface SpeakersOptions {
 function sampleOf(voice: Voice): Utterance {
   return voice.lines.slice(0, 30).reduce((best, u) => (u.text.length > best.text.length ? u : best))
 }
+
+/** Names typed and not saved when the dialog was closed by Escape or a click beside it, for when it is opened again. */
+const drafts = new WeakMap<MeetingSession, Map<string, string>>()
 
 const key = (v: { id: string; from: number }) => `${v.from}:${v.id}`
 
@@ -63,6 +71,8 @@ export class SpeakersModal extends Modal {
   private takeAllButton!: HTMLButtonElement
   private audio: HTMLAudioElement | undefined
   private playing: HTMLElement | undefined
+  /** Saved or given up: nothing typed is to be kept. */
+  private settled = false
   /** The state of the proposals the list was drawn with. */
   private shown = ""
   private listener: EventRef | undefined
@@ -80,7 +90,9 @@ export class SpeakersModal extends Modal {
     contentEl.createDiv({ cls: "ml-speakers-intro", text: t("speakers.intro") })
     if (stretchesUnsure(session.meta)) contentEl.createDiv({ cls: "ml-speakers-unsure", text: t("speakers.unsure") })
     for (const v of session.voices) this.typed.set(key(v), v.name ?? "")
-    this.listEl = contentEl.createDiv({ cls: "ml-voices" })
+    const draft = drafts.get(session)
+    for (const [k, name] of draft ?? []) if (this.typed.has(k)) this.typed.set(k, name)
+    this.listEl = contentEl.createDiv({ cls: "ml-voices", attr: { tabindex: "-1" } })
     this.statusEl = contentEl.createDiv({ cls: "ml-modal-status", attr: { role: "status" } })
     const buttons = contentEl.createDiv({ cls: "modal-button-container" })
     this.askButton = buttons.createEl("button", { cls: "ml-speakers-ask", text: t("speakers.ask") })
@@ -90,7 +102,10 @@ export class SpeakersModal extends Modal {
       for (const g of this.offered()) this.fill(g)
       this.renderActions()
     })
-    buttons.createEl("button", { text: t("common.cancel") }).addEventListener("click", () => this.close())
+    buttons.createEl("button", { text: t("common.cancel") }).addEventListener("click", () => {
+      this.settled = true
+      this.close()
+    })
     buttons.createEl("button", { cls: "mod-cta", text: t("speakers.save") }).addEventListener("click", () => this.save())
     this.render()
     this.shown = this.guessState()
@@ -101,8 +116,15 @@ export class SpeakersModal extends Modal {
       this.showFew = true
       this.render()
     }
-    const input = (focus && this.inputs.get(key(focus))) ?? [...this.inputs.values()].find((i) => !i.value)
-    input?.focus()
+    if (draft) this.statusEl.setText(t("speakers.draft"))
+  }
+
+  /** Obsidian puts the cursor in the first field once a dialog is open: the wrong voice when another was clicked, and a list of names over the next. */
+  override open(): void {
+    super.open()
+    const focus = this.options.focus
+    const input = focus && this.inputs.get(key(focus))
+    ;(input ?? this.listEl).focus()
     input?.scrollIntoView({ block: "center" })
   }
 
@@ -170,11 +192,17 @@ export class SpeakersModal extends Modal {
     const head = row.createDiv({ cls: "ml-voice-head" })
     speakerChip(head, session, { speaker: v.id, startMs: v.from }, false)
     head.createSpan({ cls: "ml-voice-share", text: t("speakers.share", formatClock(v.spokenMs), Math.round(share * 100), v.lines.length) })
-    const input = head.createEl("input", { cls: "ml-voice-name", attr: { type: "text", spellcheck: "false", placeholder: t("speakers.placeholder"), "aria-label": t("speakers.nameOf", v.id) } })
+    const input = head.createEl("input", { cls: "ml-voice-name", attr: { type: "text", maxlength: String(MAX_NAME), spellcheck: "false", placeholder: t("speakers.placeholder"), "aria-label": t("speakers.nameOf", v.id) } })
     input.value = this.typed.get(key(v)) ?? ""
     this.inputs.set(key(v), input)
-    new NameSuggest(this.app, input, this.options.names)
+    new NameSuggest(this.app, input, this.options.names, this.options.others)
     input.addEventListener("input", () => {
+      this.typed.set(key(v), input.value)
+      this.renderActions()
+    })
+    // What cannot be kept is taken out where it can be seen, not when saving.
+    input.addEventListener("change", () => {
+      input.value = cleanName(input.value)
       this.typed.set(key(v), input.value)
       this.renderActions()
     })
@@ -268,13 +296,21 @@ export class SpeakersModal extends Modal {
     }
   }
 
+  private changes(): SpeakerName[] {
+    return this.session.voices.map((v) => ({ id: v.id, from: v.from, name: cleanName(this.typed.get(key(v)) ?? ""), was: v.name ?? "" })).filter((v) => v.name !== v.was).map(({ id, from, name }) => ({ id, from, name }))
+  }
+
   private save(): void {
-    const changes = this.session.voices.filter((v) => (this.typed.get(key(v)) ?? "").trim() !== (v.name ?? "")).map((v) => ({ id: v.id, from: v.from, name: this.typed.get(key(v)) ?? "" }))
+    const changes = this.changes()
+    this.settled = true
     this.close()
     if (changes.length) inBackground(this.session.nameSpeakers(changes).then(() => new Notice(t("speakers.saved"))))
   }
 
   override onClose(): void {
+    const unsaved = this.settled ? [] : this.changes()
+    if (unsaved.length) drafts.set(this.session, new Map(unsaved.map((v) => [key(v), v.name])))
+    else drafts.delete(this.session)
     if (this.listener) this.session.offref(this.listener)
     this.stopAudio()
     this.contentEl.empty()

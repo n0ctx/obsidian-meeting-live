@@ -102,9 +102,18 @@ export function rewordedTodos(before: string, after: string): Map<string, string
   return reworded
 }
 
-/** To-dos ticked in the note stay ticked when the region is rewritten, in whatever language either version was written. */
+/**
+ * To-dos ticked in the note stay ticked when the region is rewritten, in whatever language either version was written, and also when
+ * something was added after their text: a remark in brackets, the date a task plugin puts there.
+ */
 function keepTicks(previous: string, next: string, reworded?: Map<string, string[]>): string {
-  const ticked = new Set([...previous.matchAll(/^- \[[xX]\] (.*)$/gm)].map((m) => tickKey(m[1])).flatMap((key) => reworded?.get(key) ?? [key]))
+  const todos = reworded ? [...reworded.keys()] : [...next.matchAll(/^- \[ \] (.*)$/gm)].map((m) => tickKey(m[1]))
+  const known = (key: string) => {
+    if (todos.includes(key)) return key
+    const begun = todos.filter((todo) => todo && key.startsWith(todo) && /^\s*(?:[（(，,；;✅]|\[\[)/.test(key.slice(todo.length)))
+    return begun.sort((a, b) => b.length - a.length)[0] ?? key
+  }
+  const ticked = new Set([...previous.matchAll(/^- \[[xX]\] (.*)$/gm)].map((m) => known(tickKey(m[1]))).flatMap((key) => reworded?.get(key) ?? [key]))
   if (ticked.size === 0) return next
   return next.replace(/^- \[ \] (.*)$/gm, (line, text: string) => (ticked.has(tickKey(text)) ? `- [x] ${text}` : line))
 }

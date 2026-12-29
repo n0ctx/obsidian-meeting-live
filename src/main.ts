@@ -198,9 +198,10 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
 
   async openSpeakers(session: MeetingSession, u?: Utterance): Promise<void> {
     const voice = u && session.voices.find((v) => v.lines.includes(u))
-    const names = [...new Set([...session.openGuesses.map((g) => g.name), ...(session.meta.speakers ?? []).map((s) => s.name), ...this.manager.namesElsewhere(session.id), ...(await session.noteNames())])].filter((n) => n !== session.meta.title)
+    const names = [...new Set([...session.openGuesses.map((g) => g.name), ...(session.meta.speakers ?? []).map((s) => s.name), ...(await session.noteNames())])].filter((n) => n !== session.meta.title)
     new SpeakersModal(this.app, session, {
       names,
+      others: this.manager.namesElsewhere(session.id),
       focus: voice,
       guess: () => withLlmConsent((kinds) => this.ensureConsent(kinds), () => session.guessSpeakers()),
     }).open()

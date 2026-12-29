@@ -77,9 +77,15 @@ export function withNames(names: SpeakerName[] | undefined, changes: SpeakerName
   return next.length ? next.sort((a, b) => a.from - b.from || a.id.localeCompare(b.id, "en", { numeric: true })) : undefined
 }
 
-/** A name as it may stand in a note: one line, without the characters that would start a link, a highlight or a block id there. */
+export const MAX_NAME = 30
+
+/**
+ * A name as it may stand in a note: one line, without the characters that would start a link, a highlight or a block id there. Blank for a
+ * numbered label, which would read as another voice.
+ */
 export function cleanName(name: string): string {
-  return name.replace(/[[\]|^#*=`%<>\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 30).trim()
+  const clean = name.replace(/[[\]|^#*=`%<>\\]/g, "").replace(/\s+/g, " ").trim().slice(0, MAX_NAME).trim()
+  return /^(?:说话人|speaker)\s?[A-Za-z0-9]{1,8}$/i.test(clean) ? "" : clean
 }
 
 /** The colour slot of a voice; voices given one name share the colour of the first. */
