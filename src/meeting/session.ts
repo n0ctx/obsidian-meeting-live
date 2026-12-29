@@ -74,6 +74,8 @@ const MAX_SUMMARY_ATTEMPTS = 3
 /** Lines sent to be tidied in one request: a five-minute stage is usually 40 to 80. */
 const POLISH_LINES = 120
 const SAVE_DEBOUNCE_MS = 2000
+/** How long a stage waits for a reply: the stages after it wait as well, so a dead connection must not cost more than a stage or so. */
+const STAGE_LIMIT_MS = 5 * 60_000
 /** How long the note must stay unchanged before its names and pairs are read again, so typing does not re-read on every key. */
 const NOTE_SETTLE_MS = 1500
 
@@ -824,7 +826,7 @@ export class MeetingSession extends Events {
       await this.cleanWindow(record, items)
       const board = topicBoard(previous, this.meta.arrangement)
       const messages = buildSummaryMessages(this.meta.title, this.env.settings().summaryFocus, record, items, previous, board, this.noteLang, namesWithin(this.meta, items))
-      const text = await llm.complete(messages, { json: true })
+      const text = await llm.complete(messages, { json: true, limitMs: STAGE_LIMIT_MS })
       const content = parseSummary(text, items, board)
       record.content = content
       // A stage summarized anew has other points than the ones that were arranged.
@@ -872,7 +874,7 @@ export class MeetingSession extends Events {
         for (let i = 0; i < items.length; i += POLISH_LINES) {
           const part = items.slice(i, i + POLISH_LINES)
           // Tidying is mechanical: reasoning would only add billed output.
-          const lines = parsePolish(await llm.complete(buildPolishMessages(part, terms, this.noteLang), { json: true, effort: "off" }))
+          const lines = parsePolish(await llm.complete(buildPolishMessages(part, terms, this.noteLang), { json: true, effort: "off", limitMs: STAGE_LIMIT_MS }))
           if (!lines) {
             console.warn("[meeting-live] the model's tidied lines could not be read; that part keeps its text")
             continue
@@ -886,7 +888,7 @@ export class MeetingSession extends Events {
         // With no reply readable the stage stays unchecked, so a retried summary asks again.
         if (read) record.cleaned = changed
       } else {
-        const reply = await llm.complete(buildCorrectionMessages(items, terms, this.noteLang), { json: true })
+        const reply = await llm.complete(buildCorrectionMessages(items, terms, this.noteLang), { json: true, limitMs: STAGE_LIMIT_MS })
         const fixes = acceptFixes(parseFixes(reply), items, terms)
         const window = new Set(items)
         record.cleaned = fixes.length ? await this.retext((text, u) => (window.has(u) ? applyCorrections(text, [fixes]) : text), true) : 0

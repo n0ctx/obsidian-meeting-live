@@ -126,7 +126,7 @@ const compared = () => {
     topic: "付款",
     text: "首笔付款定为 30%",
     brief: "乙方案的 30% 最高，所以选它，而不是 45%。",
-    table: { columns: ["方案", "首笔", "备注"], rows: [["甲|A", "25%", ""], ["乙", "30%"], ["丙", ""], ["丁", "60%", ""], ["", "9%", ""]] },
+    table: { columns: ["方案", "首笔", "备注"], rows: [["甲\\\\|A", "25%", ""], ["乙", "30%"], ["丙", ""], ["丁", "60%", ""], ["", "9%", ""]] },
     points: ["1.0", "1.0.0", "1.0.1", "1.0.2"],
   }
   return { stages, proposed, accepted: acceptArrangement([proposed], topicBoard(stages), missing)! }
@@ -162,6 +162,15 @@ test("a figure in the brief that another topic's points have is not marked, unle
   const stages = [...compared().stages, other]
   const accepted = acceptArrangement([{ ...proposed, brief: "2028 年交付 77 台，共 88 万元。" }, { topic: "交付", text: "2028 年交付", points: ["2.0", "2.0.0"] }], topicBoard(stages), missing)!
   assert.deepEqual(accepted.topics[0].brief?.unverified, ["77", "88"])
+})
+
+test("a conclusion that is not taken leaves no brief behind, so the topic keeps its name above what a stage said", () => {
+  const { stages, proposed } = compared()
+  const accepted = acceptArrangement([{ ...proposed, text: "3 家里选乙，首笔 45%" }], topicBoard(stages), missing)!
+  assert.deepEqual([accepted.topics[0].text, accepted.topics[0].brief, accepted.topics[0].table], ["首笔 30%", undefined, undefined])
+  const { session } = fakeSession({ meta: { ...meetingMeta(), overview: undefined, status: "ended", summaries: stages, arrangement: { stages: [1], ...accepted } } })
+  assert.equal(shown({ session } as ReturnType<typeof live>)[0], "### 付款：首笔 30%")
+  assert.equal(acceptArrangement([{ ...proposed, brief: "" }], topicBoard(stages), missing)!.topics[0].table, undefined, "a table stands under a brief only")
 })
 
 test("a table that compares too little, or is mostly empty, is left out", () => {

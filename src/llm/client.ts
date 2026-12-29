@@ -30,7 +30,12 @@ export interface CompleteOptions {
   effort?: CompatibleEffort
   /** Told what the request used, when the service reports it. */
   usage?: (usage: LlmUsage) => void
+  /** How long to wait for the reply, in milliseconds; REPLY_LIMIT_MS unless given. */
+  limitMs?: number
 }
+
+/** A reply that takes longer is given up: a connection can die without an error, and whatever waits for it would wait forever. */
+export const REPLY_LIMIT_MS = 15 * 60_000
 
 /** Tokens one request used, as the service reported them. */
 export interface LlmUsage {
@@ -169,10 +174,23 @@ class ChatError extends Error {
   }
 }
 
+/** The response, or an error once it is overdue; one that still arrives after that is dropped. */
+async function inTime(response: Promise<HttpResponse>, limitMs: number): Promise<HttpResponse> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const overdue = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ChatError(t("llm.overdue", Math.round(limitMs / 60_000)))), limitMs)
+  })
+  try {
+    return await Promise.race([response, overdue])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function chatOnce(config: LlmConfig, messages: ChatMessage[], post: HttpPost, options: CompleteOptions): Promise<string> {
   const wrongKey = config.preset.keyProblem?.(config.apiKey)
   if (wrongKey) throw new ChatError(wrongKey)
-  const response = await post(chatCompletionsUrl(config.baseUrl), requestHeaders(config), JSON.stringify(chatRequestBody(config, messages, options)))
+  const response = await inTime(post(chatCompletionsUrl(config.baseUrl), requestHeaders(config), JSON.stringify(chatRequestBody(config, messages, options))), options.limitMs ?? REPLY_LIMIT_MS)
   if (response.status >= 400) throw new ChatError(errorMessage(response.status, response.text), response.status)
   let data: unknown
   try {

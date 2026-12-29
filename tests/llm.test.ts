@@ -94,6 +94,9 @@ test("the arrange request names every point, and its reply is read back to them"
   const [told] = parseArrangement(JSON.stringify({ topics: [{ topic: "经营", text: "增长", brief: "订单多了，\n收入随之增长。", table: { columns: ["年", "收入"], rows: [["2025", 3], { 年: "2026", 收入: "3.2 亿" }, null] }, points: ["p1"] }] }), ids)!
   assert.equal(told.brief, "订单多了， 收入随之增长。", "one paragraph")
   assert.deepEqual(told.table, { columns: ["年", "收入"], rows: [["2025", "3"], ["2026", "3.2 亿"], ["", ""]] })
+  const tidy = (raw: string) => parseArrangement(JSON.stringify({ topics: [{ topic: "经\n营", text: "增长\n很快。", brief: raw, points: ["p1"] }] }), ids)![0]
+  assert.deepEqual([tidy("x").topic, tidy("x").text], ["经 营", "增长 很快"], "a heading is one line")
+  for (const [raw, kept] of [["# 标题", "标题"], ["- 一", "一"], ["> 引", "引"], ["```md\n正文", "正文"], ["1. 一", "一"], ["%%藏", "%藏"], ["-5% 的降幅", "-5% 的降幅"], ["2026 年起步", "2026 年起步"], ["*重点*在此", "*重点*在此"]]) assert.equal(tidy(raw).brief, kept, raw)
   for (const table of ["无", [], { columns: ["年"] }, null]) assert.equal(parseArrangement(JSON.stringify({ topics: [{ topic: "a", text: "b", table, points: ["p1"] }] }), ids)![0].table, undefined)
   for (const bad of ["抱歉", '{"paragraphs":[]}', "[]"]) assert.equal(parseArrangement(bad, ids), undefined)
 })
@@ -540,4 +543,18 @@ test("a reply with a broken character is asked for once more; the better of the 
   // The way round a refused JSON request is covered too.
   const replies = [{ status: 400, text: "{}" }, "大\uFFFD", { status: 400, text: "{}" }, "大脑"]
   assert.equal(await chat(model, [{ role: "user", content: "x" }], async () => { const r = replies.shift()!; return typeof r === "string" ? { status: 200, text: JSON.stringify({ choices: [{ message: { content: r } }] }) } : r }, { json: true }), "大脑")
+})
+
+test("a reply that never comes is given up after a while, and one that comes in time leaves no timer behind", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const custom = { ...llmConfig({ getSecret: () => "key" }, loadSettings(author101()).settings) }
+  let sent = 0
+  const never = chat(custom, [], () => (sent++, new Promise<never>(() => undefined)), { json: true, limitMs: 300_000 })
+  const failed = assert.rejects(never, /5/)
+  await Promise.resolve()
+  t.mock.timers.tick(300_000)
+  await failed
+  assert.equal(sent, 1, "not asked again without JSON: that was not the cause")
+  assert.equal(await chat(custom, [], async () => ({ status: 200, text: '{"choices":[{"message":{"content":"好"}}]}' }), { limitMs: 10 }), "好")
+  t.mock.timers.tick(1000)
 })

@@ -173,18 +173,21 @@ export function acceptArrangement(proposed: ProposedTopic[], board: BoardTopic[]
         return { topic, text: point.text, t: point.t, unverified: point.unverified, ref, points: [] }
       }
       const texts = from.map((f) => f.piece.point.text)
-      const text = g.text && missing(g.text, texts).length === 0 ? g.text : latest.conclusion.text
+      const taken = !!g.text && missing(g.text, texts).length === 0
+      const text = taken ? g.text : latest.conclusion.text
       // A doubtful figure stays doubtful when the conclusion repeats it.
       const unverified = [...new Set([...from.flatMap((f) => f.piece.point.unverified), ...latest.conclusion.unverified])]
       // The points may be split between topics otherwise than the text drew on them: a figure from another topic was still said.
       const doubts = (written: string) => [...new Set([...unverified, ...missing(written, texts).filter((n) => doubted.has(n) || missing(n, said).length > 0)])]
-      const table = usefulTable(g.table)
+      // The brief goes on from the model's own conclusion; under another one the topic shows its name and points instead.
+      const brief = taken ? g.brief : undefined
+      const table = brief ? usefulTable(g.table) : undefined
       return {
         topic,
         text,
         unverified,
         points: byTime(from.map((f) => f.piece)).map((p) => p.ref),
-        ...(g.brief && { brief: { text: g.brief, unverified: doubts(g.brief) } }),
+        ...(brief && { brief: { text: brief, unverified: doubts(brief) } }),
         ...(table && { table: { ...table, unverified: doubts([table.columns, ...table.rows].flat().join("\n")) } }),
       }
     }),

@@ -179,10 +179,10 @@ export function parseArrangement(text: string, ids: Map<string, string>): Propos
     if (!Array.isArray(data.topics)) return undefined
     const refs = (list: unknown) => (Array.isArray(list) ? (list as unknown[]) : []).map((p) => ids.get(str(p).toLowerCase()) ?? "").filter(Boolean)
     return records(data.topics).map((r) => ({
-      topic: str(r.topic),
-      text: str(r.text).replace(/。$/, ""),
+      topic: oneLine(r.topic),
+      text: oneLine(r.text).replace(/。$/, ""),
       points: refs(r.points),
-      brief: oneLine(r.brief),
+      brief: paragraph(r.brief),
       table: parseTable(r.table),
     }))
   } catch {
@@ -190,8 +190,11 @@ export function parseArrangement(text: string, ids: Map<string, string>): Propos
   }
 }
 
-/** Text for one line of a note: a line break would end the paragraph or the table row. */
-const oneLine = (v: unknown) => str(v).replace(/\s*\n\s*/g, " ")
+/** Text for one line of a note: a line break would end the heading, paragraph or table row, and %% would hide what follows. */
+const oneLine = (v: unknown) => str(v).replace(/\s*[\r\n]+\s*/g, " ").replace(/%{2,}/g, "%")
+
+/** A paragraph: what would make it a heading, list, quote, table or code block goes. */
+const paragraph = (v: unknown) => oneLine(v).replace(/^(?:(?:#{1,6}|[>*+-]|\d+[.)])\s+|>|`{3,}\w*|~{3,}\w*|\|)+\s*/, "")
 
 /** A table in a reply, its rows as lists or as objects by column name. */
 function parseTable(v: unknown): ProposedTopic["table"] {
@@ -206,8 +209,8 @@ export function parseJoins(text: string): ProposedJoin[] | undefined {
     const data = extractJson(text) as Record<string, unknown>
     if (!Array.isArray(data.topics)) return undefined
     return records(data.topics).map((r) => ({
-      topic: str(r.topic),
-      text: str(r.text).replace(/。$/, ""),
+      topic: oneLine(r.topic),
+      text: oneLine(r.text).replace(/。$/, ""),
       from: (Array.isArray(r.from) ? (r.from as unknown[]) : []).map((id) => Number(/^t(\d+)$/i.exec(str(id))?.[1]) - 1).filter((i) => i >= 0),
     }))
   } catch {
@@ -548,6 +551,6 @@ export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, a
 
 function tableMarkdown(table: TopicTable): string[] {
   const row = (cells: string[]) => `| ${cells.join(" | ")} |`
-  const cell = (text: string) => pointText({ text, unverified: table.unverified }).replace(/\\?\|/g, "\\|") || "—"
+  const cell = (text: string) => pointText({ text, unverified: table.unverified }).replace(/\\*\|/g, "\\|") || "—"
   return [row(table.columns.map(cell)), row(table.columns.map(() => "---")), ...table.rows.map((cells) => row(cells.map(cell)))]
 }

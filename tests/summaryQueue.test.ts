@@ -215,3 +215,10 @@ test("a stage that comes up while the topics are arranged is summarized, and arr
   await session.arrangeTopics()
   assert.equal(prompts.length, 4)
 })
+
+test("a stage waits for its reply no longer than a few minutes, so those behind it get their turn", async () => {
+  const { session, options } = setup(stageReply)
+  await session.runQueue()
+  assert.ok(options.length > 0)
+  for (const o of options) assert.ok(o?.limitMs && o.limitMs <= 5 * 60_000)
+})

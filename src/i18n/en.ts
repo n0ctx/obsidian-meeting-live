@@ -79,6 +79,7 @@ export const en: Dictionary = {
   "llm.failed": (status, detail) => `LLM request failed (HTTP ${status})${detail ? `: ${detail}` : ""}`,
   "llm.notJson": "The LLM did not return JSON. Check the API address.",
   "llm.truncated": "The LLM output was cut off (finish_reason=length)",
+  "llm.overdue": (minutes) => `The LLM did not reply within ${minutes} min; the request was given up`,
   "llm.empty": "The LLM returned nothing, or a format that is not supported",
   "llm.unconfigured": "(not configured yet)",
   "llm.noModelShort": "no model set",

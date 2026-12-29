@@ -79,6 +79,7 @@ export const zh = {
   "llm.failed": (status: number, detail: string) => `LLM 请求失败（HTTP ${status}）${detail ? `：${detail}` : ""}`,
   "llm.notJson": "LLM 返回的不是 JSON，请检查 API 地址",
   "llm.truncated": "LLM 输出被截断（finish_reason=length）",
+  "llm.overdue": (minutes: number) => `LLM ${minutes} 分钟没有返回，已放弃这次请求`,
   "llm.empty": "LLM 返回内容为空或格式不受支持",
   "llm.unconfigured": "（尚未配置）",
   "llm.noModelShort": "未填写模型",
