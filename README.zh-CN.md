@@ -55,12 +55,12 @@
 
 | 服务 | 粘贴后的检查 | 是否免费 |
 | :-- | :-- | :-- |
-| DeepSeek、OpenAI、Anthropic、Gemini、OpenRouter、Kimi、SiliconFlow、MiniMax（国际）、MiniMax 订阅、xAI、Mistral、Groq、Azure、Ollama、LM Studio、自定义 | 带密钥请求 `GET /models`（OpenRouter 用 `/key`），同时填充模型选择 | 文档没有写计费，也不会运行模型 |
+| DeepSeek、OpenAI、Anthropic、Gemini、OpenRouter、Kimi、SiliconFlow、MiniMax（按量付费和订阅）、xAI、Mistral、Groq、Azure、Ollama、LM Studio、自定义 | 带密钥请求 `GET /models`（OpenRouter 用 `/key`），同时填充模型选择 | 文档没有写计费，也不会运行模型 |
 | 阿里云百炼 | `GET /api/v1/models`，它自己的模型列表接口 | 同上 |
 | Deepgram | `GET /v1/auth/token`，文档说明是「检查密钥是否有效的快速测试」 | 同上 |
 | AssemblyAI | `GET /v2/transcript?limit=1`，只读 | 同上 |
 | 火山引擎语音 | 不发音频的 WebSocket 握手，先试 2.0 流式资源 `volc.seedasr.sauc.duration`，再试 1.0 的 `volc.bigasr.sauc.duration`，记下能通过的那个（账号已有的资源只要能用就保留） | 按音频时长计费且这里不发音频，但文档没有明说只建立连接不收费 |
-| 智谱 GLM、火山方舟、MiniMax 按量付费（中国内地） | 文档里没有可用的接口。**测试**会发一条很小的对话请求 | 可能计入用量 |
+| 智谱 GLM、火山方舟 | 文档里没有可用的接口。**测试**会发一条很小的对话请求 | 可能计入用量 |
 | 本地服务 | 地址能否连通（sherpa-onnx：建立连接、不发音频）。本地语音：`GET /v1/models`，401 是密钥不对，连不上是服务没开 | 免费 |
 
 录音文件的资源（火山引擎 `volc.seedasr.auc` 或 `volc.bigasr.auc`）没有免费的检查方式；新账号如果流式只能用 1.0 资源，录音文件资源也会跟着改成 1.0，这是根据命名做的推断。

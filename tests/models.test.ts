@@ -88,7 +88,7 @@ test("DashScope's 403 is not taken for a bad key, since a good key can lack acce
 })
 
 test("a service with no documented list is never called, and falls back to the short list", async () => {
-  for (const id of ["glm", "glm-intl", "ark", "minimax"]) {
+  for (const id of ["glm", "glm-intl", "ark"]) {
     assert.equal(hasListing(id), false, id)
     const none = fake({})
     assert.deepEqual(await listModels(id, configFor("glm"), none.get), { state: "none" })

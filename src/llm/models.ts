@@ -45,9 +45,9 @@ const LISTINGS: Record<string, Listing | undefined> = {
   // https://docs.siliconflow.com/en/api-reference/models/get-model-list (the .cn documentation was not readable; it is the same service)
   siliconflow: { from: "base", path: "/models?sub_type=chat", shape: "openai" },
   "siliconflow-intl": { from: "base", path: "/models?sub_type=chat", shape: "openai" },
-  // https://platform.minimax.io/docs/api-reference/models/openai/list-models.md (only the international host is documented)
-  "minimax-intl": { from: "base", path: "/models", shape: "openai" },
-  // https://platform.minimax.cn/docs/api-reference/models/openai/list-models (the flagship comes first)
+  // https://platform.minimax.io/docs/api-reference/models/openai/list-models.md and the same page on platform.minimax.cn (the flagship comes first)
+  minimax: { from: "base", path: "/models", shape: "openai", ordered: true },
+  "minimax-intl": { from: "base", path: "/models", shape: "openai", ordered: true },
   "minimax-plan": { from: "base", path: "/models", shape: "openai", ordered: true },
   // https://docs.x.ai/openapi.json (GET /v1/models; it also lists image models)
   grok: { from: "base", path: "/models", shape: "openai", exclude: /image|imagine|video/i },
