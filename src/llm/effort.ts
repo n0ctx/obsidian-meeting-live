@@ -24,9 +24,12 @@ export function parseEffortLevels(json: unknown, providers: readonly string[]): 
   for (const provider of providers) {
     for (const [id, model] of Object.entries(record(record(record(json)[provider]).models))) {
       const options = record(model).reasoning_options
-      if (id in levels || !Array.isArray(options)) continue
-      const values = options.map(record).filter((o) => o.type === "effort").flatMap((o) => (Array.isArray(o.values) ? (o.values as unknown[]) : []))
-      levels[id] = [...new Set(values.filter(isEffortLevel))].sort((a, b) => rank(a) - rank(b))
+      // An entry that says nothing, or nothing readable, leaves the model unknown: taken for "no levels", the model would think its most.
+      if (id in levels || !Array.isArray(options) || options.length === 0) continue
+      const effort = options.map(record).filter((o) => o.type === "effort")
+      const values = effort.flatMap((o) => (Array.isArray(o.values) ? (o.values as unknown[]) : [])).filter(isEffortLevel)
+      if (effort.length > 0 && values.length === 0) continue
+      levels[id] = [...new Set(values)].sort((a, b) => rank(a) - rank(b))
     }
   }
   return levels

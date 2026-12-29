@@ -5,14 +5,14 @@ import { accountLlmConfig } from "../src/accounts/llm.ts"
 import { chooseLlmAccount, createAccount } from "../src/accounts/manage.ts"
 import { readAccounts } from "../src/accounts/read.ts"
 import { serviceDef } from "../src/accounts/services.ts"
-import { chatRequestBody, llmConfigProblem } from "../src/llm/client.ts"
+import { chat, chatRequestBody, llmConfigProblem } from "../src/llm/client.ts"
 import { EFFORT_CATALOG_URL, effortToSend, fetchEffortLevels, parseEffortLevels } from "../src/llm/effort.ts"
 import { listModels } from "../src/llm/models.ts"
 import { presetForUrl } from "../src/llm/presets.ts"
 
 const effort = (...values: unknown[]) => ({ reasoning_options: [{ type: "toggle" }, { type: "effort", values }] })
 const catalog = {
-  "minimax-cn-coding-plan": { models: { "MiniMax-M4": effort("max", "low", "high"), "MiniMax-M3": { reasoning_options: [{ type: "toggle" }] }, unknown: {} } },
+  "minimax-cn-coding-plan": { models: { "MiniMax-M4": effort("max", "low", "high"), "MiniMax-M3": { reasoning_options: [{ type: "toggle" }] }, unknown: {}, empty: { reasoning_options: [] }, broken: { reasoning_options: [{ type: "effort", values: null }] } } },
   "minimax-cn": { models: { "MiniMax-M4": effort("low"), "MiniMax-M4-Highspeed": effort("low", "ultra", 3, "low"), unknown: { reasoning_options: "x" } } },
 }
 const plan = () => createAccount([], serviceDef("minimax-plan")!, "")
@@ -48,7 +48,8 @@ test("the subscription sends the level and asks for JSON, never temperature or a
 test("a pay-as-you-go key is refused before anything is sent, and an address alone never means the subscription", async () => {
   const account = plan()
   const none = { get: async () => assert.fail("asked"), post: async () => assert.fail("asked") } as unknown as CheckDeps
-  for (const key of ["sk-api-abc", "eyJhbGciOi"]) {
+  for (const key of ["sk-api-abc", "eyJhbGciOi", "Bearer sk-api-abc", '"sk-api-abc"', " SK-API-abc"]) {
+    await assert.rejects(chat(accountLlmConfig(account, key, "MiniMax-M4")!, [], none.post), /按量付费/)
     assert.match(JSON.stringify(await freeCheck(account, key, none)), /按量付费.*sk-cp-/)
     assert.equal((await listModels("minimax-plan", accountLlmConfig(account, key, "")!, none.get)).state, "wrongKey")
     assert.match(llmConfigProblem(accountLlmConfig(account, key, "MiniMax-M4")!) ?? "", /按量付费/)

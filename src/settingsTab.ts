@@ -311,7 +311,8 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
       this.levelsAsked.delete(account.id)
       return
     }
-    account.levels = levels
+    // A model the catalog leaves out this time keeps what was known of it.
+    account.levels = { ...account.levels, ...levels }
     this.save()
     this.renderAccounts()
   }

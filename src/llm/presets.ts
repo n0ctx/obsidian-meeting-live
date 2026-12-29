@@ -361,7 +361,7 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     customHeaders: false,
     inputTokens: 256_000,
     catalog: ["minimax-cn-coding-plan", "minimax-cn"],
-    keyProblem: (key) => (/^(?:sk-api-|eyJ)/.test(key.trim()) ? t("preset.minimaxPlan.wrongKey") : undefined),
+    keyProblem: (key) => (/^\W*(?:bearer\s)?\W*(?:sk-api-|eyJ)/i.test(key) ? t("preset.minimaxPlan.wrongKey") : undefined),
   },
   {
     // https://docs.x.ai/developers/rest-api-reference/inference/chat-completions (https://api.x.ai/v1, Bearer; temperature 0 to 2, values above 1 are sampled at 1; reasoning_effort values depend on the model; response_format is not described)

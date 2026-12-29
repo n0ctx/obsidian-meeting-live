@@ -170,6 +170,8 @@ class ChatError extends Error {
 }
 
 async function chatOnce(config: LlmConfig, messages: ChatMessage[], post: HttpPost, options: CompleteOptions): Promise<string> {
+  const wrongKey = config.preset.keyProblem?.(config.apiKey)
+  if (wrongKey) throw new ChatError(wrongKey)
   const response = await post(chatCompletionsUrl(config.baseUrl), requestHeaders(config), JSON.stringify(chatRequestBody(config, messages, options)))
   if (response.status >= 400) throw new ChatError(errorMessage(response.status, response.text), response.status)
   let data: unknown
