@@ -111,7 +111,9 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
     const checkSight = debounce(() => bar.checkSight(), 300, true)
     this.registerEvent(this.app.workspace.on("layout-change", checkSight))
     this.registerEvent(this.app.workspace.on("file-open", checkSight))
-    this.registerEvent(this.manager.on("active", checkSight))
+    // At once: the note is open now, and may be closed before the microphone is.
+    this.registerEvent(this.manager.on("active", () => bar.checkSight()))
+    this.register(() => (checkSight.cancel(), bar.dispose()))
 
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => inBackground(this.manager.handleRename(oldPath, file.path))))
     this.registerEvent(this.app.vault.on("modify", (file) => void this.endDetachedMeeting(file.path)))

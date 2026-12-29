@@ -1129,6 +1129,8 @@
   cursor: pointer;
 }
 .ml-recbar button:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.ml-recbar button:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
+.ml-recbar button.is-busy { opacity: 0.45; cursor: default; }
 .ml-recbar button.ml-recbar-label { display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml-recbar-btn svg { width: 13px; height: 13px; }
 .ml-recbar-stop svg { fill: currentColor; color: var(--ml-rec); }

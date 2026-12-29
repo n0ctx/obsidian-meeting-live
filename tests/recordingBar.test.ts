@@ -19,6 +19,12 @@ test("a recording whose note goes off screen is told of once, and only if the no
   watch.update(next, true)
   assert.equal(watch.update(next, false), true, "each meeting is told of")
 
+  const slow = meeting("idle") as { status: string } & MeetingSession
+  assert.equal(watch.update(slow, true), false, "record was pressed; the microphone is still opening")
+  assert.equal(watch.update(slow, false), false)
+  ;(slow as { status: string }).status = "recording"
+  assert.equal(watch.update(slow, false), true, "closed before the first sound")
+
   const paused = meeting("paused")
   watch.update(paused, true)
   assert.equal(watch.update(paused, false), false, "nothing is being recorded")

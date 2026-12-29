@@ -11,9 +11,9 @@ export class SightWatch {
 
   /** Whether to tell now. A note that was never on screen during the recording has not been closed. */
   update(session: MeetingSession | undefined, shown: boolean): boolean {
-    if (!session || session.status !== "recording") return false
+    if (!session) return false
     if (shown) this.seen = session
-    if (shown || this.seen !== session || this.told.has(session)) return false
+    if (session.status !== "recording" || shown || this.seen !== session || this.told.has(session)) return false
     this.told.add(session)
     return true
   }
@@ -45,6 +45,9 @@ export class RecordingBar {
   private readonly sight = new SightWatch()
   private shownStatus = ""
   private reminder: Notice | undefined
+  /** Buttons whose action still runs: a pause can take a minute to send what is left, and pressing again would do it twice. */
+  private readonly busy = new Set<HTMLElement>()
+  private disposed = false
 
   constructor(app: App, el: HTMLElement, host: RecordingBarHost) {
     this.app = app
@@ -57,11 +60,29 @@ export class RecordingBar {
     setIcon(this.stop, "square")
   }
 
+  /** After the plugin is unloaded its sessions are no longer the ones in charge, so nothing left on screen may act on them. */
+  dispose(): void {
+    this.disposed = true
+    this.reminder?.hide()
+  }
+
+  private async once(button: HTMLElement, action: () => Promise<unknown>): Promise<void> {
+    if (this.disposed || this.busy.has(button)) return
+    this.busy.add(button)
+    button.toggleClass("is-busy", true)
+    try {
+      await action()
+    } finally {
+      this.busy.delete(button)
+      button.toggleClass("is-busy", false)
+    }
+  }
+
   private button(cls: string, label: string, action: (session: MeetingSession) => Promise<unknown>): HTMLElement {
     const el = this.el.createEl("button", { cls, attr: { "aria-label": label, "data-tooltip-position": "top" } })
     el.addEventListener("click", () => {
       const session = this.host.active()
-      if (session) inBackground(action(session))
+      if (session) inBackground(this.once(el, () => action(session)))
     })
     return el
   }
@@ -74,9 +95,13 @@ export class RecordingBar {
     const on = status === "recording" || status === "paused" || status === "stopping"
     this.el.toggleClass("is-active", on)
     if (!session || !on) return void (this.shownStatus = "")
-    this.label.setText(`${t(`status.${status}`)} ${formatClock(session.durationMs)} · ${session.meta.title}`)
+    const text = `${t(`status.${status}`)} ${formatClock(session.durationMs)} · ${session.meta.title}`
+    this.label.setText(text)
+    this.label.setAttr("aria-label", `${text} · ${t("status.openNote")}`)
     if (status === this.shownStatus) return
     this.shownStatus = status
+    // The microphone may take a while to open: only now does the recording count, and the note may be closed already.
+    if (status === "recording") this.checkSight()
     this.el.dataset.status = status
     this.toggle.toggle(status !== "stopping")
     this.stop.toggle(status !== "stopping")
@@ -95,7 +120,7 @@ export class RecordingBar {
 
   private remind(session: MeetingSession): void {
     // The notice may outlast the meeting: ended from the status bar meanwhile, there is nothing to end again.
-    this.reminder = this.notify(t("status.stillRecording", session.meta.title), session, 12_000, [t("status.stop"), async () => this.host.active() === session && this.end(session)])
+    this.reminder = this.notify(t("status.stillRecording", session.meta.title), session, 12_000, [t("status.stop"), () => this.once(this.stop, async () => this.host.active() === session && this.end(session))])
   }
 
   /** Ends the meeting and says so: its card, which would show it, may not be on screen. */
