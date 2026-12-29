@@ -723,6 +723,7 @@ export const zh = {
   "settings.level.unknown": "没查到这个模型有哪几档，先把五档都列出来；它不支持的会自动降低。越高想得越细，也越慢、越费额度。",
   "settings.level.fixed": "这个模型不能调思考强度。",
   "settings.level.byService": "没查到这个模型有哪几档，按服务的默认来。",
+  "settings.level.default": "服务默认",
   "settings.level.off": "关闭",
   "settings.level.minimal": "极低",
   "settings.level.low": "低",

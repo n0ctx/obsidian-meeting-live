@@ -723,6 +723,7 @@ export const en: Dictionary = {
   "settings.level.unknown": "The levels of this model are not known, so all five are listed; one it does not take is lowered. Higher thinks more carefully, and is slower and costs more.",
   "settings.level.fixed": "This model's thinking level cannot be set.",
   "settings.level.byService": "The levels of this model are not known, so the service decides.",
+  "settings.level.default": "Service default",
   "settings.level.off": "Off",
   "settings.level.minimal": "Minimal",
   "settings.level.low": "Low",

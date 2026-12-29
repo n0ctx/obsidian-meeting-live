@@ -14,7 +14,7 @@ import { listInputDevices } from "./audio/capture.ts"
 import { isNoteLanguage, t } from "./i18n/index.ts"
 import type { HttpGet, HttpPost } from "./llm/client.ts"
 import { DEFAULT_MINUTES_PROMPT } from "./llm/minutes.ts"
-import { COMMON_LEVELS, effortToSend, fetchEffortLevels } from "./llm/effort.ts"
+import { COMMON_LEVELS, effortToSend, fetchEffortLevels, SERVICE_DEFAULT } from "./llm/effort.ts"
 import { curatedModels, listModels } from "./llm/models.ts"
 import { DEFAULT_SUMMARY_FOCUS } from "./llm/summary.ts"
 import { isTranscriptCleanup, type MeetingLiveSettings } from "./settings.ts"
@@ -105,14 +105,13 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName(t("settings.accounts")).setHeading()
     this.accountsEl = containerEl.createDiv()
     this.rolesEl = containerEl.createDiv()
+    this.levelsAsked.clear()
     this.renderPrivacy()
     this.renderAccounts()
     this.renderRoles()
     // A service without a suggested model is asked for its current ones, so the page does not open on an empty choice.
-    this.levelsAsked.clear()
     const llm = roleAccount(this.s, "llm")
     if (llm?.service === "minimax-plan" && readSecret(this.app.secretStorage, llm.apiKeySecret)) inBackground(this.refreshModels(llm))
-    else if (llm && !llm.levels?.[this.s.roles.llm.model]) inBackground(this.refreshLevels(llm))
 
     new Setting(containerEl).setName(t("settings.recording")).setHeading()
     textField(new Setting(containerEl).setName(t("settings.folder.name")).setDesc(t("settings.folder.desc")), this.s, "folder", () => this.save(), "Meetings")
@@ -314,8 +313,8 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
       this.levelsAsked.delete(account.id)
       return
     }
-    // Until now the service thought as deep as it does by itself, which is a lot; "low", the plugin's default, would be a silent drop.
-    if (preset.effort === "known" && !account.levels) account.llm.effort = "high"
+    // Until now this service decided by itself, and it goes on doing so until a level is picked.
+    if (preset.effort === "known" && !account.levels) account.llm.effort = SERVICE_DEFAULT
     // A model the catalog leaves out this time keeps what was known of it.
     account.levels = { ...account.levels, ...levels }
     this.save()
@@ -575,6 +574,7 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
     this.modelChoice(el, llm)
     this.levelEl = el.createDiv()
     this.levelChoice(llm)
+    if (!llm.levels?.[this.s.roles.llm.model]) inBackground(this.refreshLevels(llm))
   }
 
   private roleChoice(el: HTMLElement, role: "live" | "file" | "llm"): void {
@@ -652,13 +652,16 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
       return
     }
     setting.setDesc(!known ? t("settings.level.unknown") : t("settings.level.desc"))
-    // "none" is stored as "off", which every service has a way to say.
-    const levels = known ?? (preset.effort === "levels" ? COMMON_LEVELS : ["none", ...COMMON_LEVELS])
-    const names: Record<string, string> = { off: t("settings.level.off"), minimal: t("settings.level.minimal"), low: t("settings.level.low"), medium: t("settings.level.medium"), high: t("settings.level.high"), xhigh: t("settings.level.xhigh"), max: t("settings.level.max") }
-    const stored = (level: string | undefined) => (level === "none" ? "off" : (level ?? ""))
+    // "none" is stored as "off". Where the levels are unknown, off can only mean that nothing is asked of the service.
+    const open = !known && preset.effort === "reasoning_effort"
+    const levels = [...(preset.effort === "known" ? [SERVICE_DEFAULT] : []), ...(known ?? (preset.effort === "levels" ? COMMON_LEVELS : ["none", ...COMMON_LEVELS]))]
+    const names: Record<string, string> = { [SERVICE_DEFAULT]: t("settings.level.default"), off: t(open ? "settings.level.default" : "settings.level.off"), minimal: t("settings.level.minimal"), low: t("settings.level.low"), medium: t("settings.level.medium"), high: t("settings.level.high"), xhigh: t("settings.level.xhigh"), max: t("settings.level.max") }
+    const stored = (level: string | undefined) => (level === "none" ? "off" : (level ?? SERVICE_DEFAULT))
+    const wanted = account.llm.effort
+    const shown = wanted === "off" && !known && preset.effort !== "levels" ? "off" : stored(effortToSend(wanted, known))
     setting.addDropdown((d) => {
       for (const level of levels.map(stored)) d.addOption(level, names[level] ?? level)
-      d.setValue(stored(effortToSend(account.llm.effort, levels))).onChange((v) => {
+      d.setValue(shown).onChange((v) => {
         account.llm.effort = v
         this.save()
       })

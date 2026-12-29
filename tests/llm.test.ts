@@ -275,10 +275,10 @@ test("the presets added for other services shape the request the way their docum
   for (const id of ["glm", "glm-intl"]) assert.deepEqual(body(id, "high", true), { ...plain, temperature: 0.2 }, id)
   // Ark: temperature is fixed on some models so it is left out; effort goes as reasoning_effort; JSON mode is beta.
   assert.deepEqual(body("ark", "medium", true), { ...plain, reasoning_effort: "medium" })
-  // MiniMax: temperature has no effect; reasoning_effort is left out when off while the levels are unknown, since most models reject "none".
+  // MiniMax: temperature has no effect; off is the lowest level, since leaving reasoning_effort out means the most thinking.
   for (const id of ["minimax", "minimax-intl"]) {
     assert.deepEqual(body(id, "low", true), { ...plain, reasoning_effort: "low" }, id)
-    assert.deepEqual(body(id, "off", true), plain, id)
+    assert.deepEqual(body(id, "off", true), { ...plain, reasoning_effort: "low" }, id)
   }
   // Grok: temperature and reasoning_effort; response_format is not described.
   assert.deepEqual(body("grok", "low", true), { ...plain, temperature: 0.2, reasoning_effort: "low" })

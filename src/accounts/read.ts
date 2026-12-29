@@ -1,7 +1,7 @@
 // Reads accounts and roles out of stored settings. Whatever is missing or of the wrong type gets the service's default,
 // and an account of a service this version does not have is dropped.
 import { DEFAULT_LLM_OPTIONS, EMPTY_ROLES, type Account, type LlmOptions, type Roles, ROLES } from "./account.ts"
-import { isEffortLevel, isKnownLevel, type EffortLevels } from "../llm/effort.ts"
+import { isEffortLevel, isKnownLevel, SERVICE_DEFAULT, type EffortLevels } from "../llm/effort.ts"
 import { accountRoles } from "./roles.ts"
 import { regionOf, serviceDef, type ServiceDef } from "./services.ts"
 
@@ -17,7 +17,7 @@ export function readLlmOptions(raw: unknown, levels: EffortLevels = {}): LlmOpti
   const result = { ...DEFAULT_LLM_OPTIONS }
   if (typeof stored.temperature === "number" && Number.isFinite(stored.temperature)) result.temperature = stored.temperature
   if (stored.effort === "off" || stored.effort === "none") result.effort = "off"
-  else if (isKnownLevel(stored.effort) || Object.values(levels).some((list) => list.includes(stored.effort as string))) result.effort = stored.effort as string
+  else if (stored.effort === SERVICE_DEFAULT || isKnownLevel(stored.effort) || Object.values(levels).some((list) => list.includes(stored.effort as string))) result.effort = stored.effort as string
   if (typeof stored.inputLimit === "number" && Number.isFinite(stored.inputLimit)) result.inputLimit = stored.inputLimit
   if (typeof stored.headers === "string") result.headers = stored.headers
   return result

@@ -71,7 +71,7 @@ The language-model account has a model list fetched from the service when you pi
 
 ### Thinking level
 
-Below the model. It lists the levels that model has, from off or low to highest, looked up in the public catalog [models.dev](https://models.dev); a model the catalog does not have gets all five, and one the service turns down is lowered by itself. Kimi, GLM, Qwen, SiliconFlow, Mistral and Groq take a level only for models in the catalog. Anthropic's OpenAI-compatible endpoint ignores it and LM Studio does not document it, so neither shows it.
+Below the model. It lists the levels that model has, from off or low to highest, looked up in the public catalog [models.dev](https://models.dev). A model whose levels are not known, which includes every model of Azure, Ollama and a custom service, gets all five, and one the service turns down is lowered by itself. Kimi, GLM, Qwen, SiliconFlow (China), Mistral and Groq take a level only for models in the catalog, and decide by themselves until you pick one. Anthropic's OpenAI-compatible endpoint ignores it and LM Studio does not document it, so neither shows it; SiliconFlow's international site does not either.
 
 ### Advanced
 

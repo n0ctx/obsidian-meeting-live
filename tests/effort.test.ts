@@ -84,9 +84,15 @@ const config = (preset: string, effort: string, levels?: string[]): LlmConfig =>
 const sent = (preset: string, effort: string, levels?: string[], options = {}) => chatRequestBody(config(preset, effort, levels), [], options).reasoning_effort
 
 test("a known model gets a level it has, off included; an unknown one gets what was picked, or nothing where services reject it", () => {
-  assert.deepEqual([sent("openai", "max", ["none", "low", "high"]), sent("openai", "off", ["none", "low", "high"]), sent("minimax", "off", ["low", "max"]), sent("openai", "high", [])], ["high", "none", "low", undefined])
-  assert.deepEqual([sent("custom", "xhigh"), sent("custom", "off"), sent("minimax-plan", "off")], ["xhigh", undefined, "low"])
+  assert.deepEqual([sent("openai", "max", ["none", "low", "high"]), sent("openai", "off", ["none", "low", "high"]), sent("minimax", "off", ["low", "max"]), sent("openai", "high", []), sent("groq", "default", ["low", "high"])], ["high", "none", "low", undefined, undefined])
+  assert.deepEqual([sent("custom", "xhigh"), sent("custom", "off"), sent("minimax-plan", "off"), sent("minimax", "off"), sent("custom", "minimal")], ["xhigh", undefined, "low", "low", "low"])
   assert.deepEqual([sent("kimi", "high"), sent("kimi", "medium", ["low", "high", "max"]), sent("kimi", "high", ["low", "high", "max"], { effort: "off" })], [undefined, "high", "low"])
+})
+
+test("a model thinking by a token budget is unknown, not without levels; a level called default is not one", () => {
+  const models = { budget: { reasoning_options: [{ type: "toggle" }, { type: "budget_tokens", max: 9 }] }, groq: effort("none", "default", "low"), fixed: { reasoning_options: [{ type: "toggle" }] } }
+  assert.deepEqual(parseEffortLevels({ p: { models } }, ["p"]), { groq: ["none", "low"], fixed: [] })
+  assert.equal(readAccounts([{ ...plan(), llm: { effort: "default" } }])[0].llm.effort, "default")
 })
 
 test("DeepSeek keeps its own switch, and none is stored as off", () => {
@@ -98,9 +104,10 @@ test("DeepSeek keeps its own switch, and none is stored as off", () => {
 })
 
 test("a level the service turns down is lowered, then left out; other errors and other services' words are passed on at once", async () => {
-  const run = async (takes: (effort: unknown) => boolean, effort: string, status = 400, message = "Unsupported value: 'reasoning_effort'") => {
+  let count = 0
+  const run = async (takes: (effort: unknown) => boolean, effort: string, status = 400, message = "Unsupported value: 'reasoning_effort'", address = ++count) => {
     const tried: unknown[] = []
-    const reply = await chat(config("custom", effort), [], async (_url, _headers, body) => {
+    const reply = await chat({ ...config("custom", effort), baseUrl: `https://x${address}.test/v1` }, [], async (_url, _headers, body) => {
       const asked = (JSON.parse(body) as Record<string, unknown>).reasoning_effort
       tried.push(asked)
       return takes(asked) ? { status: 200, text: '{"choices":[{"message":{"content":"好"}}]}' } : { status, text: JSON.stringify({ error: { message } }) }
@@ -113,4 +120,6 @@ test("a level the service turns down is lowered, then left out; other errors and
   assert.deepEqual((await run(() => false, "max"))[1], ["max", "high", undefined], "it ends")
   assert.deepEqual((await run(() => false, "max", 400, "context too long"))[1], ["max"])
   assert.deepEqual((await run(() => false, "max", 401))[1], ["max"])
+  assert.deepEqual((await run((e) => e === undefined, "max", 400, "effort", 1))[1], ["high", undefined], "what was learned of max is kept")
+  assert.deepEqual((await run((e) => e === undefined, "max", 400, "effort", 1))[1], [undefined])
 })

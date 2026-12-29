@@ -141,12 +141,12 @@ export function chatRequestBody(config: LlmConfig, messages: ChatMessage[], opti
   const effort = options.effort ?? config.effort
   if (preset.effort === "deepseek") {
     // DeepSeek switches thinking on and off with its own field; other providers would reject it.
-    const level = effort === "off" ? undefined : effortToSend(effort, config.levels ?? [effort])
+    const level = effort === "off" ? undefined : effortToSend(effort, config.levels)
     if (level && !options.noEffort) body.reasoning_effort = level
     body.thinking = { type: effort === "off" ? "disabled" : "enabled" }
   } else if (preset.effort !== "none" && !options.noEffort && (config.levels || preset.effort !== "known")) {
     // While a model's levels are unknown, "off" leaves the field out, except where that would mean the most thinking.
-    const level = config.levels || preset.effort === "levels" ? effortToSend(effort, config.levels) : effort === "off" ? undefined : effort
+    const level = effort === "off" && !config.levels && preset.effort !== "levels" ? undefined : effortToSend(effort, config.levels)
     if (level) body.reasoning_effort = level
   }
   if (jsonRequested(config, options)) body.response_format = { type: "json_object" }
@@ -233,15 +233,24 @@ async function chatJson(config: LlmConfig, messages: ChatMessage[], post: HttpPo
 /** A service that turns a request down over its effort says so in one of these words. */
 const EFFORT_WORDS = /effort|reasoning|thinking|思考|推理/i
 
+/** What a level that was turned down became, by address, model and level, so that it is not tried again before every request. */
+const lowered = new Map<string, CompleteOptions>()
+
 /** A level the service or the model does not take is never a reason to fail: "high" is tried after a level above it, then none is sent. */
 async function chatEffort(config: LlmConfig, messages: ChatMessage[], post: HttpPost, options: CompleteOptions): Promise<string> {
+  const sent = chatRequestBody(config, messages, options).reasoning_effort
+  const key = JSON.stringify([config.baseUrl, config.model, sent])
+  const instead = lowered.get(key)
+  if (instead) return chatEffort(config, messages, post, { ...options, ...instead })
   try {
     return await chatJson(config, messages, post, options)
   } catch (error) {
-    const sent = chatRequestBody(config, messages, options).reasoning_effort
     if (!(error instanceof ChatError) || (error.status !== 400 && error.status !== 422) || typeof sent !== "string" || !EFFORT_WORDS.test(error.message)) throw error
     const lower = aboveHigh(sent) && chatRequestBody(config, messages, { ...options, effort: "high" }).reasoning_effort !== sent
-    return chatEffort(config, messages, post, lower ? { ...options, effort: "high" } : { ...options, noEffort: true })
+    const next: CompleteOptions = lower ? { effort: "high" } : { noEffort: true }
+    const reply = await chatEffort(config, messages, post, { ...options, ...next })
+    lowered.set(key, next)
+    return reply
   }
 }
 

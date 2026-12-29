@@ -11,7 +11,10 @@ const rank = (level: string) => (SCALE.includes(level) ? SCALE.indexOf(level) : 
 /** Whether a level names an amount of thinking every version of the plugin knows how to rank. */
 export const isKnownLevel = (value: unknown): value is string => SCALE.includes(value as string)
 
-export const isEffortLevel = (value: unknown): value is string => typeof value === "string" && /^[a-z]{2,12}$/.test(value)
+/** Picked instead of a level: nothing is sent and the service decides. Groq lists the same word as a level. */
+export const SERVICE_DEFAULT = "default"
+
+export const isEffortLevel = (value: unknown): value is string => typeof value === "string" && /^[a-z]{2,12}$/.test(value) && value !== SERVICE_DEFAULT
 
 /** Levels by model id, "none" among them where thinking can be switched off; a model with an empty list thinks, or does not, whatever it is told. */
 export type EffortLevels = Record<string, string[]>
@@ -32,6 +35,8 @@ export function parseEffortLevels(json: unknown, providers: readonly string[], s
       const effort = options.map(record).filter((o) => o.type === "effort")
       const values = effort.flatMap((o) => (Array.isArray(o.values) ? (o.values as unknown[]) : [])).filter(isEffortLevel)
       if (effort.length > 0 && values.length === 0) continue
+      // Told by a token budget, which is not sent; some services turn a level into one (Gemini), so it is not "no levels" either.
+      if (effort.length === 0 && options.some((o) => record(o).type === "budget_tokens")) continue
       if (switchIsNone && values.length > 0 && options.some((o) => record(o).type === "toggle")) values.push("none")
       levels[id] = [...new Set(values)].sort((a, b) => rank(a) - rank(b))
     }
@@ -63,6 +68,7 @@ export const aboveHigh = (level: string): boolean => rank(level) > rank("high")
  * medium, as DeepSeek itself reads it. Undefined, so nothing is sent, for a model without levels.
  */
 export function effortToSend(wanted: string, levels: readonly string[] | undefined): string | undefined {
+  if (wanted === SERVICE_DEFAULT) return undefined
   const known = levels ?? COMMON_LEVELS
   if (wanted === "off" || known.includes(wanted)) return wanted === "off" ? known[0] : wanted
   if (wanted === "medium" && known.includes("high")) return "high"

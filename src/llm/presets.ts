@@ -143,6 +143,7 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     keyRequired: true,
     customHeaders: false,
     inputTokens: 128_000,
+    catalog: ["openrouter"],
   },
   // The presets below are for services that publish an OpenAI-compatible Chat Completions endpoint. A service with separate
   // regional platforms has one preset per region: keys do not cross regions, and choosing the preset picks the address.
@@ -332,7 +333,7 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "MiniMax-M3.1-Flash",
     matches: (url) => url.hostname === "api.minimax.cn" || url.hostname === "api.minimaxi.com",
     temperature: false,
-    effort: "reasoning_effort",
+    effort: "levels",
     json: "never",
     auth: "bearer",
     keyRequired: true,
@@ -351,7 +352,7 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     model: "MiniMax-M3.1-Flash",
     matches: (url) => url.hostname === "api.minimax.io",
     temperature: false,
-    effort: "reasoning_effort",
+    effort: "levels",
     json: "never",
     auth: "bearer",
     keyRequired: true,
