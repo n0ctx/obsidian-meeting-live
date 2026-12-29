@@ -113,3 +113,16 @@ test("a failed arrangement leaves the board and says why; asking again arranges 
   assert.deepEqual(session.arrangeBacklog, [])
   assert.match(files["访谈.md"], /^### 经营与团队\n/m)
 })
+
+test("a grouping with too many topics is asked to merge them once; what comes back is taken, and an unusable second reply leaves the first", async () => {
+  const many = JSON.stringify({ topics: Array.from({ length: 13 }, (_, i) => ({ topic: `题${i}`, text: "x", points: [`p${i + 1}`] })) })
+  for (const [second, headings] of [['{"topics":[{"topic":"合并","text":"收入 3.2 亿元","points":["p1","p2","p3"]}]}', 1], ["抱歉", 3]] as const) {
+    let asked = 0
+    const { session, prompts } = setup((messages) => (isArrange(messages) ? (asked++ ? second : many) : stageReply(messages)))
+    session.meta.status = "ended"
+    await session.runQueue()
+    assert.equal(asked, 2)
+    assert.match(prompts.at(-1)!.at(-1)!.content, /There are 13 topics; merge/)
+    assert.equal(session.meta.arrangement?.topics.length, headings)
+  }
+})

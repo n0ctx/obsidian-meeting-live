@@ -15,7 +15,7 @@ import { writeMinutes } from "../llm/contextGuard.ts"
 import { acceptFixes, buildCorrectionMessages, correctionTerms, noTerms, parseFixes } from "../llm/correction.ts"
 import { acceptPolish, buildPolishMessages, parsePolish } from "../llm/polish.ts"
 import { MIN_VOICE_LINES, acceptGuesses, buildGuessMessages, guessBudget, parseGuesses, pickLines } from "../llm/speakerGuess.ts"
-import { boardMarkdown, buildArrangeMessages, buildSummaryMessages, overviewMarkdown, parseArrangement, parseSummary, recheckFigures, summaryMarkdown, unverifiedNumbers, type LineAnchor } from "../llm/summary.ts"
+import { MAX_TOPICS, boardMarkdown, buildArrangeMessages, buildSummaryMessages, overviewMarkdown, parseArrangement, parseSummary, recheckFigures, summaryMarkdown, tooManyTopics, unverifiedNumbers, type LineAnchor } from "../llm/summary.ts"
 import type { MeetingLiveSettings } from "../settings.ts"
 import { dueCutoff, uncovered } from "./schedule.ts"
 import { placeCardHeading, placeSummary, rewordedTodos } from "./noteSummary.ts"
@@ -912,7 +912,15 @@ export class MeetingSession extends Events {
       const board = topicBoard(this.meta.summaries, before)
       const { messages, ids } = buildArrangeMessages(this.meta.title, this.env.settings().summaryFocus, board)
       // A short exchange on one matter is in order as it is.
-      const proposed = board.length === 1 && ids.size <= 8 ? board.map((b) => ({ topic: b.topic, text: b.conclusion.text, points: topicPieces(b).map((p) => p.ref) })) : parseArrangement(await llm.complete(messages, { json: true }), ids)
+      const ask = async () => {
+        const reply = await llm.complete(messages, { json: true })
+        const first = parseArrangement(reply, ids)
+        if (!first || first.length <= MAX_TOPICS) return first
+        const again = await llm.complete([...messages, { role: "assistant", content: reply }, tooManyTopics(first.length)], { json: true }).catch(() => "")
+        const second = parseArrangement(again, ids)
+        return second?.length ? second : first
+      }
+      const proposed = board.length === 1 && ids.size <= 8 ? board.map((b) => ({ topic: b.topic, text: b.conclusion.text, points: topicPieces(b).map((p) => p.ref) })) : await ask()
       const accepted = proposed && acceptArrangement(proposed, board, (text, sources) => unverifiedNumbers(text, sources.join("\n")).length === 0)
       if (!accepted) throw new Error(t("session.arrangeUnreadable"))
       // A stage summarized anew in the meantime took the arrangement back; what was sorted here no longer fits it.

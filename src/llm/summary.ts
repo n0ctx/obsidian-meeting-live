@@ -14,7 +14,7 @@ const STAGE_CONTRACT = `You keep the summary of a meeting while it runs. It is a
 Each transcript line starts with a [timestamp]. Report only what the "Current stage" transcript says. The board and the previous stage are context: do not repeat what they already contain.
 
 How to report:
-- One entry per topic that moved, usually one to three. When it continues a topic on the board, copy that topic's name exactly. Start a new topic for a new subject, and also when a topic already has more than ten points and this is a separate matter within it. Give a new topic a name of two to eight words (at most 12 Chinese characters) that says what the matter is, not what kind of talk it was.
+- One entry per topic that moved, usually one to three. When it continues a topic on the board, copy that topic's name exactly. Start a new topic for a new subject, and also when a topic already has more than ten points and this is a separate matter within it. Otherwise keep to the topics there are: a board of more than about twelve cannot be taken in at a glance. Give a new topic a name of two to eight words (at most 12 Chinese characters) that says what the matter is, not what kind of talk it was.
 - "text" is the conclusion: one sentence of at most 40 Chinese characters or 25 words, stating where the whole topic stands now: it replaces the conclusion on the board, so what still holds there stays in it. If one sentence cannot cover both, the new matter is a topic of its own. State the answer, amount, decision or status itself. Never describe the conversation: not "they discussed payment terms", but "First payment is 30%, the rest after acceptance".
 - "points" are what is new in this stage: usually two or three, up to five when much was said, each one fact in at most 40 Chinese characters or 25 words. Together they keep every fact, figure, date, reason, condition and exception that a reader would miss. Do not repeat the conclusion. When the stage adds a single fact, put it in "text" and leave "points" empty.
 - Put a condition or exception in the same sentence as what it limits.
@@ -29,20 +29,23 @@ Who says it:
 Rules:
 - Use only what the transcript says. Do not invent names, numbers or conclusions, and do not add your own suggestions.
 - Write numbers in digits with their unit, with the value as spoken.
-- Leave out small talk, repeated examples and likely speech-recognition errors; do not comment on them. When nothing of substance was said, return an empty "topics".
+- Leave out small talk and repeated examples. When a figure or name cannot be made out, leave it out and keep the rest; never add remarks such as "unclear" or "to be verified". When nothing of substance was said, return an empty "topics".
 - "t": copy the timestamp of the transcript line that supports the conclusion or the point.
 - Write in the same language as the transcript.
 
 Output one JSON object only, no code fences:
 {"title":"what this stage is about, a few words","topics":[{"topic":"","text":"","t":"00:00:00","points":[{"text":"","t":"00:00:00"}]}]}`
 
+/** How many topics a reader can take in at a glance; a meeting with more matters has them grouped wider. */
+export const MAX_TOPICS = 12
+
 const ARRANGE_CONTRACT = `A meeting is over. Its points were noted down by topic while it ran, so topics may overlap, be split up, or hold points that belong elsewhere. Put them in the order that a colleague who was not there can read once and understand.
 
-- Group the points by matter. Merge topics about the same matter. Split a topic with more than about eight points when it holds separate matters. Usually four to ten topics.
+- Group the points by matter. Merge topics about the same or closely related matters; examples and cases go under the matter they illustrate. At most ${MAX_TOPICS} topics, however long the meeting: usually five to ten.
 - Order topics by how much they matter to the outcome of the meeting, not by when they came up; keep related ones next to each other. Side matters go last.
 - Give every topic a name of two to eight words (at most 12 Chinese characters) that lets a reader find the matter.
-- "text" is the topic's conclusion: one sentence of at most 50 Chinese characters or 30 words, stating where the matter stood at the end of the meeting. Later points override earlier ones. State the answer, amount, decision or status itself, with the condition that limits it; do not describe the conversation.
-- Use only what the points under that topic say, and only figures that appear in them, written the same way. Keep proposals, plans and expectations marked as such.
+- "text" is the topic's conclusion: one short sentence of at most 35 Chinese characters or 22 words with the one thing to know about the matter: where it stood at the end of the meeting. The points below it hold the rest, so do not list them. Later points override earlier ones. State the answer, amount, decision or status itself, with the condition that limits it; do not describe the conversation.
+- Use only what the points under that topic say, and only figures that appear in them, written the same way. Keep proposals, plans and expectations marked as such. Add no remarks such as "unclear" or "to be verified".
 - "points" lists the ids of the points that belong to the topic. Use every id exactly once. Do not rewrite points.
 - Speaker labels (the word for speaker and a number) stay exactly as given.
 - Write in the same language as the points.
@@ -138,6 +141,11 @@ export function buildArrangeMessages(title: string, focus: string, board: BoardT
     ],
     ids,
   }
+}
+
+/** The follow-up turn when the reply has too many topics to take in at a glance. */
+export function tooManyTopics(count: number): ChatMessage {
+  return { role: "user", content: `There are ${count} topics; merge related ones into at most ${MAX_TOPICS}, with a conclusion for each. Use every id exactly once. Same JSON shape.` }
 }
 
 /** The grouping in a reply, its short names turned back into refs; undefined when the reply cannot be read. */

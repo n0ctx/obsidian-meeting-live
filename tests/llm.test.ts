@@ -481,7 +481,7 @@ test("the default prompts are in English, say to answer in the transcript's lang
   for (const prompt of [stage, arrange, DEFAULT_MINUTES_PROMPT, DEFAULT_SUMMARY_FOCUS]) assert.doesNotMatch(prompt, han)
   for (const prompt of [stage, arrange, DEFAULT_MINUTES_PROMPT]) assert.match(prompt, /same language as the (transcript|points)/)
   assert.match(stage, /at most 40 Chinese characters or 25 words/)
-  assert.match(arrange, /at most 50 Chinese characters or 30 words/)
+  assert.match(arrange, /at most 35 Chinese characters or 22 words/)
   assert.equal(loadSettings({ summaryFocus: OLD_SUMMARY_FOCUS }).settings.summaryFocus, DEFAULT_SUMMARY_FOCUS, "the old default follows the new one")
   assert.equal(loadSettings({ summaryFocus: `${OLD_SUMMARY_FOCUS}\n我们是投资人` }).settings.summaryFocus, `${OLD_SUMMARY_FOCUS}\n我们是投资人`, "the user's own stays")
 })
