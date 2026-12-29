@@ -116,7 +116,9 @@
 .ml-card button:focus-visible,
 .ml-card input:focus-visible,
 .ml-track:focus-visible,
-.ml-jobbar button:focus-visible {
+.ml-jobbar button:focus-visible,
+.ml-sum a.internal-link:focus-visible,
+.callout[data-callout="meeting-more"] a.internal-link:focus-visible {
   outline: 1.5px solid var(--ml-accent);
   outline-offset: 1px;
 }
@@ -328,7 +330,7 @@
 
 .ml-controls .ml-ctl.is-more,
 .ml-controls .ml-ctl.is-fold {
-  width: 28px;
+  width: 30px;
   padding: 0;
   justify-content: center;
   border-color: transparent;
@@ -393,6 +395,8 @@
 .ml-body { border-top: 1px solid var(--ml-line); }
 
 .ml-pane {
+  --ml-clock-width: 56px;
+  --ml-text-inset: calc(var(--ml-clock-width) + 16px);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -459,11 +463,20 @@
   mask-image: linear-gradient(180deg, transparent, #000 10px, #000 calc(100% - 16px), transparent);
 }
 
+/* Short recordings should not put a blank half-screen between the transcript and Play. */
+.ml-card:is([data-status="ended"], [data-status="interrupted"]) .ml-scroll {
+  height: auto;
+  min-height: 96px;
+  max-height: clamp(200px, 56vh, 720px);
+  padding-block: 6px 16px;
+}
+.ml-card:is([data-status="ended"], [data-status="interrupted"]) .ml-empty { min-height: 96px; }
+
 .ml-lines { padding: 0 10px 0 calc(var(--ml-pad) - 8px); }
 
 .ml-line {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-columns: var(--ml-clock-width) minmax(0, 1fr);
   gap: 8px;
   padding: 5px 8px;
   border-radius: var(--ml-radius-s);
@@ -472,7 +485,7 @@
   transition: background 160ms var(--ml-ease);
 }
 
-.ml-line:hover { background: var(--ml-hover); }
+.ml-line:is(:hover, :focus-within) { background: var(--ml-hover); }
 .ml-line.is-new { animation: ml-rise 260ms var(--ml-ease) both; }
 .ml-line.is-playing { background: var(--ml-accent-wash); }
 .ml-card .ml-line.is-playing .ml-ts { color: var(--ml-accent); }
@@ -496,7 +509,12 @@
   cursor: pointer;
 }
 
-.ml-card .ml-ts:hover { background: var(--ml-hover); color: var(--ml-accent); }
+.ml-card .ml-ts:is(:hover, :focus-visible):not(:disabled, .is-live) {
+  background: transparent;
+  color: var(--ml-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .ml-card .ml-ts.is-live { color: var(--ml-rec); cursor: default; }
 
 .ml-text {
@@ -534,7 +552,7 @@
   align-items: center;
   gap: 12px;
   margin: 0 0 4px;
-  padding: 0 8px 0 64px;
+  padding: 0 8px 0 var(--ml-text-inset);
   color: var(--ml-ink-2);
   font-size: 12.5px;
   animation: ml-rise 220ms var(--ml-ease) both;
@@ -589,7 +607,7 @@
   align-items: center;
   gap: 2px 10px;
   margin: 4px 0;
-  padding: 5px 8px 5px 64px;
+  padding: 5px 8px 5px var(--ml-text-inset);
   border-radius: var(--ml-radius-s);
   color: var(--ml-ink-3);
   font-size: 12px;
@@ -853,8 +871,8 @@
 
 .ml-card .ml-rate {
   flex: none;
-  min-width: 34px;
-  height: 22px;
+  min-width: 42px;
+  height: 26px;
   padding: 0 6px;
   border: 1px solid var(--ml-line);
   border-radius: 4px;
@@ -866,7 +884,7 @@
   cursor: pointer;
 }
 
-.ml-card .ml-rate:hover { border-color: var(--ml-line-strong); color: var(--ml-ink); }
+.ml-card .ml-rate:is(:hover, :focus-visible) { border-color: var(--ml-line-strong); background: var(--ml-hover); color: var(--ml-ink); }
 
 .ml-foot-row {
   display: flex;
@@ -986,12 +1004,21 @@
   .ml-gap { padding-left: 8px; }
 }
 
+@container (max-width: 390px) {
+  .ml-pane-head { height: auto; padding-block: 8px; }
+  .ml-pane-title { flex-direction: column; gap: 1px; align-items: stretch; }
+  .ml-player { gap: 6px; }
+  .ml-player-time { min-width: 0; }
+  .ml-foot-row .ml-btn { flex: 1 1 auto; justify-content: center; }
+}
+
 /* ------------------------------------------------------------------ capsule */
 
 /* Folded: only the header row is left, drawn like a composer bar. */
 .ml-card.is-capsule { cursor: pointer; }
 .ml-card.is-capsule :is(.ml-alert, .ml-body, .ml-foot) { display: none; }
-.ml-card.is-capsule:not([data-status="recording"]):hover { border-color: var(--ml-line-strong); }
+.ml-card.is-capsule:not([data-status="recording"]):is(:hover, :focus-within) { border-color: var(--ml-line-strong); }
+.ml-card.is-capsule .ml-ctl.is-fold:is(:hover, :focus-visible) { background: var(--ml-accent-wash); color: var(--ml-accent); }
 .ml-card.is-capsule .ml-head { grid-template-columns: minmax(0, 1fr) auto; min-height: 44px; padding: 6px 8px 6px 14px; }
 .ml-card.is-capsule input.ml-title,
 .ml-card.is-capsule .ml-title-wrap::after { font-size: 14px; }
@@ -1095,8 +1122,16 @@
   box-shadow: none;
 }
 
-.markdown-source-view.mod-cm6 .cm-preview-code-block:has(.ml-host):hover { box-shadow: none; }
-.markdown-source-view.mod-cm6 .cm-preview-code-block:has(.ml-host) > .edit-block-button { top: 8px; right: -34px; }
+.markdown-source-view.mod-cm6 .cm-preview-code-block:has(.ml-host):hover {
+  box-shadow: none;
+  overflow: visible;
+}
+
+/* Keep Obsidian's source action reachable in the gutter instead of covering the card controls. */
+.markdown-source-view.mod-cm6 .cm-preview-code-block:has(.ml-host) > :is(.embed-actions, .edit-block-button) {
+  top: 8px;
+  right: -28px;
+}
 
 .markdown-rendered .block-language-meeting-live.ml-host { margin: 0.6em 0 1.2em; }
 
@@ -1263,6 +1298,27 @@
 }
 
 .ml-settings-note { margin: -4px 0 8px; }
+.ml-settings .setting-item-info { min-width: 0; overflow-wrap: anywhere; }
+.ml-settings .setting-item-control { flex-wrap: wrap; max-width: 100%; }
+/* Let a long selection take its own line rather than truncating the service or model name. */
+.ml-settings .setting-item:has(> .setting-item-control select) { flex-wrap: wrap; row-gap: 8px; }
+.ml-settings .setting-item:has(> .setting-item-control select) > .setting-item-info { flex: 1 1 210px; }
+.ml-settings .setting-item-control:has(select) { flex: 0 1 auto; min-width: 0; }
+.ml-settings select.dropdown:not(.is-measuring) {
+  /* Leave room for fractional glyph widths at non-integer zoom. */
+  width: calc(var(--dropdown-fitted-width) + 4px);
+}
+.ml-settings .setting-item-control :is(select:not(.is-measuring), input[type="text"], input[type="password"]) {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.ml-settings :is(.ml-account-status, .ml-add-message, .setting-item-description) { overflow-wrap: anywhere; }
+.ml-settings .setting-item-control :is(input, select, button):focus-visible,
+.ml-modal :is(button, a):focus-visible {
+  outline: 2px solid var(--background-modifier-border-focus);
+  outline-offset: 2px;
+}
 /* Accounts: the line that says whether an account works, and the form that adds one. */
 .ml-account-status { margin-top: 2px; font-size: 12.5px; }
 .ml-account-status.is-ok { color: var(--text-success); }
@@ -1307,6 +1363,8 @@
   --ml-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --ml-radius: 8px;
   --ml-sum-pad: 18px;
+  --ml-sides: -1px 0 0 var(--ml-line), 1px 0 0 var(--ml-line);
+  --ml-detail: color-mix(in srgb, var(--ml-ink) 68%, var(--ml-ink-2));
   --text-normal: var(--ml-ink);
   --text-muted: var(--ml-ink-2);
   --text-faint: var(--ml-ink-3);
@@ -1367,7 +1425,7 @@
      the round corners of the first and last block. */
   --ml-sum-rule: linear-gradient(var(--ml-line), var(--ml-line)) top center / calc(100% - 2 * var(--ml-sum-pad)) 1px no-repeat border-box;
   background: var(--ml-ground);
-  box-shadow: -1px 0 0 var(--ml-line), 1px 0 0 var(--ml-line);
+  box-shadow: var(--ml-sides);
   color: var(--ml-ink);
   font-family: var(--ml-sans);
   font-size: 14px;
@@ -1381,7 +1439,8 @@
 .ml-sum ::selection,
 .cm-callout:has(.callout[data-callout="meeting-more"]) ::selection { background: var(--ml-select); color: inherit; }
 
-.ml-sum.ml-sum-first {
+.ml-sum.ml-sum-first,
+.markdown-source-view.mod-cm6 .cm-line.ml-sum-first {
   margin-top: 0.6em;
   padding-top: 12px;
   border-top-left-radius: var(--ml-radius);
@@ -1389,15 +1448,17 @@
   box-shadow: 0 0 0 1px var(--ml-line);
 }
 
-.ml-sum.ml-sum-last {
+.ml-sum.ml-sum-last,
+.markdown-source-view.mod-cm6 .cm-line.ml-sum-last {
   margin-bottom: 1.2em;
   padding-bottom: 12px;
   border-bottom-left-radius: var(--ml-radius);
   border-bottom-right-radius: var(--ml-radius);
-  box-shadow: -1px 0 0 var(--ml-line), 1px 0 0 var(--ml-line), 0 1px 0 var(--ml-line);
+  box-shadow: var(--ml-sides), 0 1px 0 var(--ml-line);
 }
 
-.ml-sum.ml-sum-first.ml-sum-last { box-shadow: 0 0 0 1px var(--ml-line); }
+.ml-sum.ml-sum-first.ml-sum-last,
+.markdown-source-view.mod-cm6 .cm-line.ml-sum-first.ml-sum-last { box-shadow: 0 0 0 1px var(--ml-line); }
 
 /* The header line above and the foot line below: small and quiet. */
 .ml-sum.ml-sum-first,
@@ -1407,13 +1468,15 @@
   line-height: 1.5;
 }
 
-.ml-sum.ml-sum-last:not(.ml-sum-first) {
+.ml-sum.ml-sum-last:not(.ml-sum-first),
+.markdown-source-view.mod-cm6 .cm-line.ml-sum-last:not(.ml-sum-first) {
   background: var(--ml-sum-rule), var(--ml-ground);
   padding-top: 8px;
 }
 
 /* A stage starts under a hairline, the way the card's sections do. */
-.ml-sum:is(.HyperMD-header-3, .el-h3) {
+.ml-sum.el-h3,
+.markdown-source-view.mod-cm6 .cm-line.ml-sum.HyperMD-header-3 {
   background: var(--ml-sum-rule), var(--ml-ground);
   padding-top: 14px;
   font-size: 15px;
@@ -1421,7 +1484,8 @@
   line-height: 1.35;
 }
 
-.ml-sum:is(.HyperMD-header-4, .el-h4) {
+.ml-sum.el-h4,
+.markdown-source-view.mod-cm6 .cm-line.ml-sum.HyperMD-header-4 {
   padding-top: 6px;
   font-size: 11.5px;
   font-weight: 500;
@@ -1429,7 +1493,11 @@
   color: var(--ml-ink-3);
 }
 
-/* Emphasis is spent on one thing: the topic. */
+/* Let the bold lead stand out without dimming the rest of the paragraph to metadata. */
+.ml-sum.el-p:has(> p > strong:first-child),
+.cm-line.ml-sum:has(> .cm-strong):not(.HyperMD-list-line, .HyperMD-header) {
+  color: var(--ml-detail);
+}
 .ml-sum :is(strong, .cm-strong),
 .cm-callout:has(.callout[data-callout="meeting-more"]) :is(strong, .cm-strong) {
   color: var(--ml-ink);
@@ -1452,10 +1520,21 @@
 .ml-sum :is(a.internal-link, .cm-hmd-internal-link):hover *,
 .cm-callout:has(.callout[data-callout="meeting-more"]) :is(a.internal-link, .cm-hmd-internal-link):hover * { color: var(--ml-ink); text-decoration: none; }
 
+/* In Live Preview Obsidian rounds and re-shadows the entire embed on hover. This widget is
+   a slice of the panel, not a card. Keep its sides fixed, including while its edit action is visible. */
+.markdown-source-view.mod-cm6 .cm-embed-block.cm-callout:has(.callout[data-callout="meeting-more"]) {
+  border-radius: 0;
+  box-shadow: var(--ml-sides);
+  --embed-block-shadow-hover: var(--ml-sides);
+  cursor: auto;
+}
+
 /* Folded points: a quiet row with a chevron, in the panel's text, that opens into the points. In Live Preview a callout is a widget of
    its own beside the lines, so it takes the panel's look here (:has) instead of from a class. */
 .callout[data-callout="meeting-more"].callout {
   --callout-color: var(--ml-ink-3);
+  font: inherit;
+  color: var(--ml-detail);
   margin: 0;
   padding: 0;
   border: 0;
@@ -1469,8 +1548,12 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 1px 0;
+  box-sizing: border-box;
+  padding: 4px 0;
+  min-height: 28px;
+  cursor: pointer;
   color: var(--ml-ink);
+  background: transparent;
   font-size: 14px;
   line-height: 1.7;
 }
@@ -1478,18 +1561,21 @@
 .callout[data-callout="meeting-more"].callout > .callout-title > .callout-icon { display: none; }
 
 .callout[data-callout="meeting-more"].callout > .callout-title > .callout-title-inner {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: inherit;
   font-weight: 400;
 }
 
 /* A row without a topic's name only says how many points there are. */
 .callout[data-callout="meeting-more"].callout:not(:has(> .callout-title strong)) > .callout-title {
-  color: var(--ml-ink-3);
-  font-size: 12px;
+  color: var(--ml-ink-2);
+  font-size: 12.5px;
 }
 
 .callout[data-callout="meeting-more"].callout > .callout-title > .callout-fold {
   order: -1;
+  flex: 0 0 14px;
   width: 14px;
   height: 1.7em;
   padding: 0;
@@ -1497,9 +1583,69 @@
 }
 
 .callout[data-callout="meeting-more"].callout > .callout-title > .callout-fold svg { width: 12px; height: 12px; }
-.callout[data-callout="meeting-more"].callout > .callout-title:hover > .callout-fold { color: var(--ml-ink); }
-.callout[data-callout="meeting-more"].callout > .callout-content { padding: 0; background: none; }
-.callout[data-callout="meeting-more"].callout > .callout-content > ul { margin: 0; }
+.callout[data-callout="meeting-more"].callout:not(.is-collapsed) > .callout-title > .callout-fold,
+.callout[data-callout="meeting-more"].callout > .callout-title:is(:hover, :focus-visible) > :is(.callout-fold, .callout-title-inner) {
+  color: var(--ml-accent);
+}
+
+.cm-callout .callout[data-callout="meeting-more"].callout > .callout-title { padding-inline-end: 34px; }
+/* The edit affordance belongs to the header, not to every point under the mouse. */
+.markdown-source-view.mod-cm6 .cm-embed-block.cm-callout:has(.callout[data-callout="meeting-more"] > .callout-content:hover) > .embed-actions:not(:focus-within) {
+  opacity: 0;
+}
+
+.callout[data-callout="meeting-more"].callout > .callout-content {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+
+/* Align the evidence with the disclosure label. Themes may indent the content, ul and li independently. */
+.callout[data-callout="meeting-more"].callout > .callout-content > ul {
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+}
+.callout[data-callout="meeting-more"].callout > .callout-content > ul > li {
+  position: relative;
+  margin: 0;
+  padding: 3px 0;
+  padding-inline-start: 20px;
+  font: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.callout[data-callout="meeting-more"] .callout-content > ul > li > .list-bullet { display: none; }
+.callout[data-callout="meeting-more"].callout > .callout-content > ul > li::before {
+  content: "";
+  position: absolute;
+  inset-block-start: calc(0.85em + 1px);
+  inset-inline-start: 5px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ml-ink-3);
+}
+
+.callout[data-callout="meeting-more"] .callout-content a.internal-link {
+  display: inline-block;
+  padding-inline: 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  color: var(--ml-ink-2);
+  font-size: 11.5px;
+  line-height: 1.75;
+  text-decoration: underline dotted var(--ml-ink-3);
+  text-underline-offset: 3px;
+}
+.callout[data-callout="meeting-more"].callout .callout-content a.internal-link:is(:hover, :focus-visible) {
+  background: var(--ml-accent-wash);
+  color: var(--ml-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 
 /* A comparison: hairlines between the rows and nothing else. In Live Preview the table is a widget after the panel's blank line. */
 .ml-sum table,
@@ -1508,6 +1654,12 @@
   margin: 0;
   border: 0;
   line-height: 1.5;
+}
+
+:is(.markdown-preview-view, .markdown-source-view) :is(.ml-sum, .ml-sum + .cm-table-widget) table :is(thead, tbody, th, td) {
+  /* Baseline rounds the outside cells individually, breaking the continuous header rule. */
+  border-radius: 0 !important;
+  background-color: transparent;
 }
 
 .ml-sum table :is(th, td),
@@ -1574,6 +1726,8 @@
 .markdown-preview-view .ml-sum.ml-sum > :is(p, ul, ol, h3, h4) { margin: 0; padding: 0; }
 .markdown-preview-view .ml-sum.ml-sum > p { padding-block: 4px; }
 .markdown-preview-view .ml-sum.ml-sum > :is(ul, ol) { padding-block: 4px; padding-inline-start: 20px; }
+.markdown-preview-view .ml-sum.el-div:has(> .callout[data-callout="meeting-more"]) { padding-bottom: 8px; }
+.markdown-preview-view .ml-sum.ml-sum-first:not(.ml-sum-last) { padding-bottom: 8px; }
 .markdown-preview-view .ml-sum.ml-sum.ml-sum-first > p,
 .markdown-preview-view .ml-sum.ml-sum.ml-sum-last > p { padding-block: 0; }
 .markdown-preview-view .ml-sum li { margin: 0; padding-block: 1px; }
