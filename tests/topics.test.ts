@@ -16,8 +16,8 @@ const trusted = (text: string, sources: string[]) => unverifiedNumbers(text, sou
 test("figures said in words are found, in every form they are written in", () => {
   const cases: Record<string, string> = {
     五十人: "50", 零二星: "02 2", 一百二十天: "120", 两亿: "2", 三点二亿: "3.2", 百分之四十二: "42", 百分之百: "100", 三万五: "35000 3.5", 一千二: "1200", 一百零二: "102",
-    一亿两千万: "1.2 12000", 一亿三千: "1.3", 三四十个: "30 40", 十五六个: "15 16", 五六个: "5 6", 二零二六年: "2026", 二六年: "2026", "28年": "2028", 八成: "80", 三成五: "35", 两年半: "2.5", 三点半: "3 30",
-    零点八三: "0.83", 三千五百万: "3500 0.35", "1亿2000万": "1.2", 一百二三十: "120 130", 一万零五十: "10050", 两三千万: "2000 3000", 三点二十: "3 20", 一半: "50", 幺三八: "138",
+    一亿两千万: "1.2 12000", 一亿三千: "1.3", 三四十个: "30 40", 十五六个: "15 16", 五六个: "5 6", 二零二六年: "2026", 二六年: "2026", 一九年: "2019", 九九年: "1999", "28年": "2028", 八成: "80", 三成五: "35", 两年半: "2.5", 三点半: "3 30",
+    零点八三: "0.83", 三千五百万: "3500 0.35", "1亿2000万": "1.2", 一百二三十: "120 130", 一万零五十: "10050", 两三千万: "2000 3000", 三点二十: "3 20", 一半: "50", 幺三八: "138", "二十，二百七十伏": "20 270", 二四二六年: "2024 2026", "二二、二三年": "2022 2023", 一万五: "1 5 1.5", "1,200台三百": "300",
   }
   for (const [said, wanted] of Object.entries(cases)) for (const n of wanted.split(" ")) assert.ok(spokenNumbers(said).has(n), `${n} from ${said}: ${[...spokenNumbers(said)]}`)
 })
@@ -29,6 +29,7 @@ test("figures that were not said stay in doubt", () => {
   assert.deepEqual(unverifiedNumbers("100 台", "百分之五，千万别，十分好，几十个，万一"), ["100"])
   assert.deepEqual(unverifiedNumbers("10 台", "十分好，几十个"), ["10"])
   assert.deepEqual(unverifiedNumbers("3.5 亿", "三万五千"), [])
+  assert.deepEqual(unverifiedNumbers("2026 年", "用了二十六年"), ["2026"])
   assert.deepEqual(unverifiedNumbers("6.5 亿", "三万五千"), ["6.5"])
 })
 

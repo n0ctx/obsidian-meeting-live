@@ -8,6 +8,8 @@ const DIGIT = "[零〇幺一二两三四五六七八九]"
 /** A number as said: digits and units, digits written as figures among them, a decimal part, the unit after it. */
 const RUN = new RegExp(`(?<![几数])(?:\\d+(?:\\.\\d+)?|${DIGIT}|十)(?:\\d+(?:\\.\\d+)?|${DIGIT}|[十百千万亿])*(?:点${DIGIT}+(?![十百千])[万亿]*)?`, "g")
 const DECIMAL = new RegExp(`^(.*)点(${DIGIT}+)([万亿]*)$`)
+/** 年 after the number, or after the second of two years: 二二、二三年. */
+const YEAR_AFTER = new RegExp(`^(?:年|[、，,到至和~—-](?:${DIGIT}|\\d){2}年)`)
 /** Two digits side by side before a unit or after 十 are an estimate: 三四十 is 30 to 40, 十五六 is 15 to 16. */
 const ESTIMATE = new RegExp(`(${DIGIT})(${DIGIT})(?=[十百千万亿])|(?<=十)(${DIGIT})(${DIGIT})$`)
 
@@ -78,6 +80,9 @@ function addRun(run: string, after: string, found: Set<string>): void {
   if (short) addScaled(valueOf(`${short[1]}${short[2]}万`), found)
   const last = UNITS[run.at(-1)!]
   if (last) found.add(plain(value / last))
+  // 一万五 may be written 1 万 5.
+  const parts = new RegExp(`^(.+)[百千万亿](${DIGIT})$`).exec(run)
+  if (parts) for (const part of [parts[1], parts[2]]) found.add(plain(/[十百千万亿]/.test(part) ? valueOf(part) : Number(digitsOf(part))))
 }
 
 /** A large number also as it would be written with 万 or 亿 behind it. */
@@ -91,20 +96,20 @@ function addScaled(value: number, found: Set<string>): void {
 export function spokenNumbers(text: string): Set<string> {
   const found = new Set<string>()
   const source = text
-    .replace(/[\s,，]/g, "")
+    .replace(/\s|(?<=\d),(?=\d{3})/g, "")
     .replace(/百分之百/g, "%100")
     .replace(/[百千万]分之/g, "%")
     .replace(/十分(?![钟之])/g, "")
   for (const match of source.matchAll(RUN)) {
     const run = match[0]
-    const after = source.slice(match.index + run.length, match.index + run.length + 3)
+    const after = source.slice(match.index + run.length, match.index + run.length + 5)
     if (/^\d+(?:\.\d+)?$/.test(run)) {
       // Written in digits already; only what its context adds is of interest here.
-      addContext(Number(run), after, found)
+      addContext(run, Number(run), after, found)
       continue
     }
     addRun(run, after, found)
-    if (!run.includes("点")) addContext(/[十百千万亿]/.test(run) ? valueOf(run) : Number(digitsOf(run)), after, found)
+    if (!run.includes("点")) addContext(run, /[十百千万亿]/.test(run) ? valueOf(run) : Number(digitsOf(run)), after, found)
   }
   if (/一半/.test(source)) found.add("50")
   if (source.includes("%100")) found.add("100")
@@ -112,10 +117,17 @@ export function spokenNumbers(text: string): Set<string> {
 }
 
 /** What follows the number changes it: 三成五 is 35%, 两年半 is 2.5, 三点半 is 3:30, 26年 is 2026. */
-function addContext(value: number, after: string, found: Set<string>): void {
+function addContext(run: string, value: number, after: string, found: Set<string>): void {
+  // 二六年 is a year, 二十六年 a stretch of time.
+  const year = (n: number) => found.add(String((n < 50 ? 2000 : 1900) + n))
+  if (YEAR_AFTER.test(after) && !/[十百千万亿点.]/.test(run)) {
+    const digits = digitsOf(run)
+    if (digits.length === 2) year(value)
+    // 二四二六年: from 2024 to 2026.
+    else if (digits.length === 4 && !/^(?:19|20)/.test(digits)) for (const part of [digits.slice(0, 2), digits.slice(2)]) year(Number(part))
+  }
   const share = /^成([一二三四五六七八九])?/.exec(after)
   if (share && value <= 10) found.add(plain(value * 10 + (share[1] ? DIGITS[share[1]] : 0)))
-  if (/^年/.test(after) && value >= 20 && value < 100 && Number.isInteger(value)) found.add(String(2000 + value))
   if (/^点半/.test(after)) found.add("30")
   else if (/^.?半/.test(after)) found.add(plain(value + 0.5))
 }

@@ -35,6 +35,6 @@ const MORE = `(?:\\s?(?:[、和与/]|,|and|&)\\s?\\d{1,2}(?![\\d%]|[.,]\\d|\\s?(
 
 /** Labels in text a model wrote, for the ids `id` matches: the first id is group 1, any further ones with their separators group 2. */
 export const labelPattern = (id: string): RegExp =>
-  new RegExp(`(?:说话人|(?<![A-Za-z]|\\b(?:smart|keynote|guest|bluetooth)\\s)[Ss]peakers?)\\s?(${id})(?![A-Za-z0-9]|[.,]\\d)(${MORE})`, "g")
+  new RegExp(`(?:说话人|发言人|(?<![A-Za-z]|\\b(?:smart|keynote|guest|bluetooth)\\s)[Ss]peakers?)\\s?(${id})(?![A-Za-z0-9]|[.,]\\d)(${MORE})`, "g")
 
 export const hasSpeakers = (utterances: Pick<Utterance, "speaker">[]): boolean => utterances.some((u) => u.speaker)

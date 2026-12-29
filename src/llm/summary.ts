@@ -164,6 +164,9 @@ const NUMBER = /\d+(?:[.,]\d+)*/g
  */
 const FIGURE = /(?:(?<![\d.])[$€£¥￥]\s?)?(?<![A-Za-z\d.])\d+(?:[.,:]\d+)*(?:\s?(?:%|[万亿]*元|[万亿]+|(?:[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion)\b)|(?:bn|[kKMB])\b)?/g
 
+/** A time on the recording that a model wrote into its text, not something that was said. */
+const CLOCK = /^\d{2}:\d{2}:\d{2}$/
+
 const numbersIn = (text: string) => (text.match(NUMBER) ?? []).map((n) => n.replace(/,/g, ""))
 
 /** A speaker label in a model's text. Its number says who spoke; it is not a figure, and the transcript's text never contains it. */
@@ -195,7 +198,7 @@ export function splitFigures(item: SummaryPoint): TextPart[] {
     // Summaries stored before labels were told from figures list the label's number as unverified.
     if (labels.some(([from, to]) => match.index >= from && match.index < to)) continue
     if (match.index > last) parts.push({ text: item.text.slice(last, match.index), figure: false, unverified: false })
-    parts.push({ text: match[0], figure: true, unverified: numbersIn(match[0]).some((n) => item.unverified.includes(n)) })
+    parts.push({ text: match[0], figure: true, unverified: !CLOCK.test(match[0]) && numbersIn(match[0]).some((n) => item.unverified.includes(n)) })
     last = match.index + match[0].length
   }
   if (last < item.text.length) parts.push({ text: item.text.slice(last), figure: false, unverified: false })
@@ -240,8 +243,8 @@ export function parseSummary(text: string, utterances: Utterance[], board: Board
   const known = board.flatMap((entry) => [entry.conclusion, ...entry.points.map((p) => p.point)]).filter((p) => p.unverified.length === 0)
   const source = [...utterances.map((u) => u.text), ...known.map((p) => p.text)].join("\n")
   const point = (record: Record<string, unknown>): SummaryPoint => {
-    // Entries of a list, not sentences of a text: some come with a full stop, some without.
-    const body = str(record.text).replace(/。$/, "")
+    // Entries of a list, not sentences of a text: some come with a full stop, some without. The time belongs in "t".
+    const body = str(record.text).replace(/\s*[[(（【]\d{2}:\d{2}:\d{2}[\])）】]/g, "").replace(/。$/, "")
     return { text: body, t: snapTime(record.t, utterances), unverified: unverifiedNumbers(body, source) }
   }
   // Some models answer with the key of the layout they know best.
