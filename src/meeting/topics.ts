@@ -181,7 +181,7 @@ export function joinTopics(proposed: ProposedJoin[], board: BoardTopic[], truste
     const join = joins.find((j) => j.from.includes(i))
     if (!join) {
       const { text, t, unverified } = entry.conclusion
-      return [{ topic: entry.topic, text, t, unverified, ref: entry.ref, points: entry.points.map((p) => p.ref) }]
+      return [{ topic: entry.topic, text, t, unverified, ref: entry.ref, points: entry.points.map((p) => p.ref), ...(entry.key && { key: entry.key }) }]
     }
     // The joined topic stands where the first of its parts stood.
     if (Math.min(...join.from) !== i) return []

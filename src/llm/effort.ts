@@ -1,0 +1,58 @@
+// How deep each model can be told to think. MiniMax's own list names its models but not their levels, so those come from models.dev,
+// a public catalog kept by the OpenCode project: one GET for the whole file, without a key or anything about the user.
+import type { HttpGet } from "./client.ts"
+
+export const EFFORT_CATALOG_URL = "https://models.dev/api.json"
+
+/** From least to most thinking; a level the catalog names and this list does not is still offered, after these. */
+const SCALE = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+const rank = (level: string) => (SCALE.includes(level) ? SCALE.indexOf(level) : SCALE.length)
+
+/** Whether a level names an amount of thinking every version of the plugin knows how to rank. */
+export const isKnownLevel = (value: unknown): value is string => SCALE.includes(value as string)
+
+export const isEffortLevel = (value: unknown): value is string => typeof value === "string" && /^[a-z]{2,12}$/.test(value)
+
+/** Levels by model id; a model with an empty list thinks, or does not, whatever it is told. */
+export type EffortLevels = Record<string, string[]>
+
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {})
+
+/** The levels of the models the catalog lists under `providers`; the first provider that lists a model decides. */
+export function parseEffortLevels(json: unknown, providers: readonly string[]): EffortLevels {
+  const levels: EffortLevels = {}
+  for (const provider of providers) {
+    for (const [id, model] of Object.entries(record(record(record(json)[provider]).models))) {
+      const options = record(model).reasoning_options
+      if (id in levels || !Array.isArray(options)) continue
+      const values = options.map(record).filter((o) => o.type === "effort").flatMap((o) => (Array.isArray(o.values) ? (o.values as unknown[]) : []))
+      levels[id] = [...new Set(values.filter(isEffortLevel))].sort((a, b) => rank(a) - rank(b))
+    }
+  }
+  return levels
+}
+
+/** Fetches the catalog; undefined when it cannot be had, so that what is known already stays. */
+export async function fetchEffortLevels(get: HttpGet, providers: readonly string[]): Promise<EffortLevels | undefined> {
+  try {
+    const response = await get(EFFORT_CATALOG_URL, {})
+    if (response.status !== 200) return undefined
+    const levels = parseEffortLevels(JSON.parse(response.text), providers)
+    return Object.keys(levels).length > 0 ? levels : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Offered while a model's levels are not known. */
+export const COMMON_LEVELS: readonly string[] = ["low", "medium", "high"]
+
+/**
+ * The level to send: the one asked for if the model has it, else the nearest below, else its lowest. "off" is the lowest too, since
+ * leaving the level out means the most thinking at MiniMax. Undefined, so nothing is sent, for a model without levels.
+ */
+export function effortToSend(wanted: string, levels: readonly string[] | undefined): string | undefined {
+  const known = levels ?? COMMON_LEVELS
+  if (wanted === "off" || known.includes(wanted)) return wanted === "off" ? known[0] : wanted
+  return [...known].reverse().find((level) => rank(level) < rank(wanted)) ?? known[0]
+}

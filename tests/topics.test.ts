@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { spokenNumbers } from "../src/llm/spokenNumbers.ts"
 import { unverifiedNumbers } from "../src/llm/summary.ts"
-import { acceptArrangement, repeated, shownPoints, topicBoard, topicPieces } from "../src/meeting/topics.ts"
+import { acceptArrangement, joinTopics, repeated, shownPoints, topicBoard, topicPieces } from "../src/meeting/topics.ts"
 import type { SummaryRecord, TopicArrangement } from "../src/meeting/types.ts"
 import { fakeSession, meetingMeta, stage } from "./support/labelFixtures.ts"
 
@@ -118,7 +118,7 @@ test("afterwards the conclusions come first, then each topic with its conclusion
   assert.deepEqual(shown(live("recording", { stages: [1], topics: topics.slice(0, 1) })).slice(0, 5), ["#### 刚更新 · 00:00–00:30", "- **渠道**：渠道进展顺利", "    - 三家已签约", "#### 其他主题", "- **收入**：收入 3 亿"], "resumed: what is new since then moves up")
 })
 
-test("afterwards a topic shows its key points and folds the others; without a choice all are folded", () => {
+test("afterwards a topic shows its key points and folds the others", () => {
   const points = Array.from({ length: 6 }, (_, i): [string, number] => [`要点${i + 1}`, 1000 * (i + 1)])
   const proposed = { topic: "付款", text: "分三期", points: points.map((_, i) => `1.0.${i}`) }
   const stages = [reports(1, ["付款", "分三期付清", 7000, ...points])]
@@ -131,7 +131,7 @@ test("afterwards a topic shows its key points and folds the others; without a ch
   const chosen = note(["1.0.4", "1.0.1", "1.0.1", "9.9", "1.0.2", "1.0.5"])
   assert.deepEqual(chosen.lines, ["### 付款", "分三期", "- 要点2", "- 要点3", "- 要点5", "> [!meeting-more]- 其余 4 条", "> - 要点1", "> - 要点4", "> - 要点6", "> - 分三期付清", "^m-20261027-abc123-t1000"])
   assert.deepEqual([1000, 2000, 4000, 6000].map((t) => chosen.anchors.get(t)?.split("-").at(-1)), ["t1000", "t2000", "t1000", "t1000"], "folded points are reached through their block")
-  assert.deepEqual(note([]).lines.slice(0, 3), ["### 付款", "分三期", "> [!meeting-more]- 7 条要点"])
+  for (const none of [[], ["9.9"]]) assert.deepEqual(note(none).lines.slice(0, 6), ["### 付款", "分三期", "- 要点5", "- 要点6", "- 分三期付清", "> [!meeting-more]- 其余 4 条"], "without a choice the latest stand open")
 })
 
 test("of the topics just updated only the latest new points stand open", () => {
@@ -139,6 +139,15 @@ test("of the topics just updated only the latest new points stand open", () => {
   const lines = fakeSession({ meta: { ...meetingMeta(), overview: undefined, status: "recording", summaries: stages } }).session.noteSummary().markdown.split("\n")
   assert.deepEqual(lines.filter((l) => l.startsWith("    - ")).map((l) => l.slice(6, 9)), ["要点3", "要点4", "要点5", "要点6", "要点7"])
   assert.ok(lines.includes("> [!meeting-more]- 付款 · 其余 2 条"))
+})
+
+test("joining topics keeps the key points of those it leaves alone, and what a stage just said stays open", () => {
+  const stages = [reports(1, ["付款", "分三期", 1000, ["首笔三成", 1100]], ["交付", "分两批", 2000], ["签约", "待定", 3000]), reports(2, ["签约", "周五签约", 9000])]
+  const board = topicBoard(stages, { stages: [1, 2], topics: [{ topic: "付款", text: "分三期", unverified: [], ref: "1.0", points: ["1.0.0"], key: ["1.0.0"] }, { topic: "交付", text: "分两批", unverified: [], ref: "1.1", points: [] }, { topic: "签约", text: "周五签约", unverified: [], ref: "2.0", points: ["1.2"] }] })
+  const joined = joinTopics([{ topic: "交付与签约", text: "概述", from: [1, 2] }], board, trusted)!
+  assert.deepEqual(joined.topics.map((t) => [t.topic, t.key]), [["付款", ["1.0.0"]], ["交付与签约", undefined]])
+  const meta = { ...meetingMeta(), overview: undefined, status: "recording" as const, summaries: stages, arrangement: { stages: [1, 2], interim: true, ...joined } }
+  assert.match(fakeSession({ meta }).session.noteSummary().markdown, /^- \*\*交付与签约\*\*：概述\n {4}- 周五签约 /m)
 })
 
 test("every transcript line links to a block in the note: the point citing it, else the one before it", () => {

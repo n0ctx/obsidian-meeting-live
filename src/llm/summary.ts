@@ -485,8 +485,9 @@ export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, a
     if (updated.length) out.push(`#### ${tr(lang, "note.justNow")} · ${formatClock(fresh.startMs)}–${formatClock(fresh.endMs)}`)
     for (const entry of updated) {
       const points = shownPoints(entry)
-      // A conclusion already replaced is not news, and topics joined just now would bring all their points at once.
-      const now = points.filter((p) => p.stage === fresh.index && !isConclusion(p.ref)).slice(-MAX_NEW)
+      // A conclusion already replaced is not news unless it is all its stage said, and topics joined just now would bring all their points at once.
+      const replaced = (p: Piece) => isConclusion(p.ref) && entry.points.some((other) => other.ref.startsWith(`${p.ref}.`))
+      const now = points.filter((p) => p.stage === fresh.index && !replaced(p)).slice(-MAX_NEW)
       const before = points.filter((p) => !now.includes(p))
       out.push(`- ${headline(entry, now.length ? pointText(entry.conclusion) : alone(entry))}`, ...now.map((p) => `    ${line(p)}`), "")
       if (before.length) out.push(...fold(tr(lang, "note.pointsMore", name(entry), before.length), before))
@@ -510,10 +511,12 @@ export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, a
     const points = shownPoints(entry)
     if (indexed && points.length === 0) continue
     // Folding a single point away saves no room.
-    const key = points.length <= MAX_KEY + 1 ? points : points.filter((p) => entry.key?.includes(p.ref))
+    const chosen = points.filter((p) => entry.key?.includes(p.ref))
+    // Without a choice of the model the latest stand open: what was said last counts most.
+    const key = points.length <= MAX_KEY + 1 ? points : chosen.length > 0 ? chosen : points.slice(-MAX_KEY)
     const rest = points.filter((p) => !key.includes(p))
     out.push(`### ${name(entry)}`, "", points.length ? pointText(entry.conclusion) : alone(entry), "", ...key.map(line), ...(key.length ? [""] : []))
-    if (rest.length) out.push(...fold(tr(lang, key.length ? "note.pointsRest" : "note.points", rest.length), rest))
+    if (rest.length) out.push(...fold(tr(lang, "note.pointsRest", rest.length), rest))
   }
   return out.join("\n")
 }

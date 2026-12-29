@@ -182,6 +182,21 @@ test("a reply that joins nothing leaves the board, without an error; a meeting t
   assert.deepEqual([prompts.length, session.meta.arrangement?.stages, session.meta.arrangement?.interim], [3, [1], undefined])
 })
 
+test("a join that does not answer holds up neither the next stage nor the end of the meeting", async () => {
+  const { session, prompts } = crowded((messages) => (isArrange(messages) ? '{"topics":[{"topic":"全部","text":"","points":["p1"]}]}' : (new Promise(() => undefined) as unknown as string)))
+  session.meta.summaries.pop()
+  const queue = session.runQueue()
+  while (!session.arranging) await settle()
+  session.meta.summaries.push(stage(2, 300_000, 302000))
+  await session.runQueue()
+  while (prompts.length < 4) await settle()
+  assert.equal(session.meta.summaries[1].status, "done")
+  session.meta.status = "ended"
+  void session.runQueue()
+  await queue
+  assert.deepEqual([session.meta.arrangement?.stages, session.arranging], [[1, 2], false])
+})
+
 test("a stage that comes up while the topics are arranged is summarized, and arranged after; nothing is arranged while recording", async () => {
   const { session, prompts } = setup((messages) => {
     if (!isArrange(messages)) return stageReply(messages)

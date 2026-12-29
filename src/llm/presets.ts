@@ -12,6 +12,8 @@ export type EffortStyle =
   | "reasoning_effort"
   /** DeepSeek: `reasoning_effort` plus its own `thinking` switch, which is also sent to turn thinking off. */
   | "deepseek"
+  /** `reasoning_effort` with one of the levels the model has (effort.ts); "off" is the lowest, as leaving it out means the most. */
+  | "levels"
 
 /** When `response_format: {type: "json_object"}` may be requested. */
 export type JsonMode = "always" | "effort-off" | "never"
@@ -37,6 +39,10 @@ export interface LlmPreset {
   customHeaders: boolean
   /** Default limit on what one request may carry, in estimated tokens. Deliberately conservative; the user can override it. */
   inputTokens: number
+  /** Where models.dev lists the service's models, for their effort levels; the first provider that has a model decides. */
+  catalog?: readonly string[]
+  /** Why a key cannot be this service's, judged by its form alone, so that a wrong one is never used. */
+  keyProblem?(key: string): string | undefined
 }
 
 const local = (url: URL, port: string) => ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && url.port === port
@@ -331,6 +337,31 @@ export const LLM_PRESETS: readonly LlmPreset[] = [
     keyRequired: true,
     customHeaders: false,
     inputTokens: 256_000,
+  },
+  {
+    // M Plan (and the Token Plan before it), the subscription, in China. Its key is not the pay-as-you-go one and never draws on the account's balance.
+    // https://platform.minimax.cn/docs/m-plan/other-tools (OpenAI-compatible at https://api.minimax.cn/v1, keys `sk-cp-...`)
+    // https://platform.minimax.cn/docs/m-plan/faq (the two keys are separate; the subscription key works in any OpenAI-compatible tool)
+    // https://platform.minimax.cn/docs/api-reference/text-openai-api (temperature is fixed; thinking is always on for M4 and M3.1-Flash, and leaving reasoning_effort out means "max"; json_object works on MiniMax-M4 and is ignored by the others)
+    // https://platform.minimax.io/docs/m-plan/minimax-cli (pay-as-you-go keys are `sk-api-...`; the API reference also gives JWT as their format, which begins with `eyJ`)
+    // No model is suggested here: the first one the service lists is taken.
+    id: "minimax-plan",
+    get name() {
+      return t("preset.minimaxPlan")
+    },
+    baseUrl: "https://api.minimax.cn/v1",
+    model: "",
+    // The address is the pay-as-you-go one too, so an address alone never means the subscription.
+    matches: () => false,
+    temperature: false,
+    effort: "levels",
+    json: "always",
+    auth: "bearer",
+    keyRequired: true,
+    customHeaders: false,
+    inputTokens: 256_000,
+    catalog: ["minimax-cn-coding-plan", "minimax-cn"],
+    keyProblem: (key) => (/^(?:sk-api-|eyJ)/.test(key.trim()) ? t("preset.minimaxPlan.wrongKey") : undefined),
   },
   {
     // https://docs.x.ai/developers/rest-api-reference/inference/chat-completions (https://api.x.ai/v1, Bearer; temperature 0 to 2, values above 1 are sampled at 1; reasoning_effort values depend on the model; response_format is not described)

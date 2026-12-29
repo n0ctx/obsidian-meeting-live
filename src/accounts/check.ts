@@ -107,6 +107,7 @@ export async function freeCheck(account: Account, key: string, deps: CheckDeps):
     const outcome = await listModels(llm.preset.id, llm, deps.get)
     if (outcome.state === "ok") return { state: "ok", models: outcome.models }
     if (outcome.state === "rejected") return rejected(outcome.status)
+    if (outcome.state === "wrongKey") return { state: "failed", message: outcome.message }
     if (outcome.state === "failed") return outcome.status ? { state: "failed", message: t("check.status", outcome.status) } : unreachable(outcome.message)
     // A local server with no list is still a server: say whether it answers.
     return def.keyless ? reachable(deps.get, String(account.options.baseUrl)) : { state: "manual" }

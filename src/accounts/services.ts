@@ -137,6 +137,7 @@ export const SERVICES: readonly ServiceDef[] = [
   llmService("ark", presetName("ark"), { "": "ark" }, "https://ark.volcengine.com/region:cn-beijing/apiKey"),
   llmService("siliconflow", () => t("service.siliconflow"), { cn: "siliconflow", intl: "siliconflow-intl" }, { cn: "https://cloud.siliconflow.cn/account/ak", intl: "https://cloud.siliconflow.com/account/ak" }, { regions: REGIONS }),
   llmService("minimax", () => t("service.minimax"), { cn: "minimax", intl: "minimax-intl" }, { cn: "https://platform.minimax.cn/user-center/basic-information/interface-key", intl: "https://platform.minimax.io/user-center/basic-information/interface-key" }, { regions: REGIONS }),
+  llmService("minimax-plan", presetName("minimax-plan"), { "": "minimax-plan" }, "https://platform.minimax.cn/console/plan"),
   llmService("grok", presetName("grok"), { "": "grok" }, "https://console.x.ai/team/default/api-keys"),
   llmService("mistral", presetName("mistral"), { "": "mistral" }, "https://console.mistral.ai/api-keys"),
   llmService("azure", presetName("azure"), { "": "azure" }, "", { address: "required" }),

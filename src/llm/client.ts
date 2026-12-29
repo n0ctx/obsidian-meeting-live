@@ -1,7 +1,9 @@
 import { t } from "../i18n/index.ts"
+import { effortToSend } from "./effort.ts"
 import type { LlmPreset } from "./presets.ts"
 
-export type CompatibleEffort = "off" | "low" | "medium" | "high"
+/** "off", or a level the service knows: low, medium and high everywhere, others where the model has them. */
+export type CompatibleEffort = string
 
 export interface LlmConfig {
   /** How this service wants its requests shaped. */
@@ -11,6 +13,8 @@ export interface LlmConfig {
   model: string
   temperature: number
   effort: CompatibleEffort
+  /** The levels the model has, for a preset that asks for them; unknown when they were never fetched. */
+  levels?: readonly string[]
   /** Headers added to every request; only presets that allow custom headers get any. */
   headers: Record<string, string>
   /** Most a request may carry, in estimated tokens. */
@@ -58,7 +62,7 @@ export function llmConfigProblem(config: LlmConfig): string | undefined {
   if (!config.model.trim()) return t("llm.noModel")
   if (config.preset.baseUrl.includes("YOUR-") && config.baseUrl.includes("YOUR-")) return t("llm.placeholderUrl")
   if (config.preset.keyRequired && !config.apiKey) return t("llm.noKey")
-  return undefined
+  return config.preset.keyProblem?.(config.apiKey)
 }
 
 export function chatCompletionsUrl(baseUrl: string): string {
@@ -129,7 +133,10 @@ export function chatRequestBody(config: LlmConfig, messages: ChatMessage[], opti
   body.stream = false
   const effort = options.effort ?? config.effort
   const thinking = effort !== "off"
-  if (preset.effort !== "none" && thinking) body.reasoning_effort = effort
+  if (preset.effort === "levels") {
+    const level = effortToSend(effort, config.levels)
+    if (level) body.reasoning_effort = level
+  } else if (preset.effort !== "none" && thinking) body.reasoning_effort = effort
   // DeepSeek switches thinking on and off with its own field; other providers would reject it.
   if (preset.effort === "deepseek") body.thinking = { type: thinking ? "enabled" : "disabled" }
   if (jsonRequested(config, options)) body.response_format = { type: "json_object" }
@@ -182,23 +189,31 @@ async function chatOnce(config: LlmConfig, messages: ChatMessage[], post: HttpPo
   return text
 }
 
-const garbled = (text: string) => text.includes("\uFFFD")
+/** Broken characters in a reply that it did not copy from the request, with what stands beside them. */
+const garbled = (text: string, messages: ChatMessage[]) => (text.match(/[^\uFFFD]?\uFFFD+[^\uFFFD]?/g) ?? []).some((bit) => !messages.some((m) => m.content.includes(bit)))
 
 /**
  * Asking for a JSON reply is an optimization, never a requirement: a service that rejects it (HTTP 400) or answers
  * with blank content (which DeepSeek documents for JSON output) is asked again without it.
  */
-export async function chat(config: LlmConfig, messages: ChatMessage[], post: HttpPost, options: CompleteOptions = {}): Promise<string> {
+async function chatJson(config: LlmConfig, messages: ChatMessage[], post: HttpPost, options: CompleteOptions): Promise<string> {
   try {
-    const text = await chatOnce(config, messages, post, options)
-    if (!garbled(text) || messages.some((m) => garbled(m.content))) return text
-    // Some services break a character in two while putting the reply together ("大��"). What is lost cannot be told from the reply.
-    const again = await chatOnce(config, messages, post, options).catch(() => text)
-    return garbled(again) ? text : again
+    return await chatOnce(config, messages, post, options)
   } catch (error) {
     if (error instanceof ChatError && jsonRequested(config, options) && (error.status === 400 || error.empty)) return chatOnce(config, messages, post, { ...options, json: false })
     throw error
   }
+}
+
+/**
+ * One reply. Some services break a character in two while putting it together ("大��"); what is lost cannot be told from the reply,
+ * so it is asked for once more, and the first stands if the second is no better.
+ */
+export async function chat(config: LlmConfig, messages: ChatMessage[], post: HttpPost, options: CompleteOptions = {}): Promise<string> {
+  const text = await chatJson(config, messages, post, options)
+  if (!garbled(text, messages)) return text
+  const again = await chatJson(config, messages, post, options).catch(() => text)
+  return garbled(again, messages) ? text : again
 }
 
 /** What the summary and minutes pipelines need from a model provider. */

@@ -39,7 +39,8 @@ One key covers all the jobs listed for it (taken from each service's documentati
 | OpenAI | | ✓ | ✓ | [API keys](https://platform.openai.com/settings/organization/api-keys) |
 | Groq | | ✓ | ✓ | [console](https://console.groq.com/keys) |
 | DeepSeek, Anthropic, Gemini, OpenRouter, xAI Grok, Mistral | | | ✓ | [DeepSeek](https://platform.deepseek.com/api_keys), [Anthropic](https://platform.claude.com/settings/keys), [Gemini](https://aistudio.google.com/apikey), [OpenRouter](https://openrouter.ai/keys), [xAI](https://console.x.ai/team/default/api-keys), [Mistral](https://console.mistral.ai/api-keys) |
-| Kimi, Zhipu GLM, SiliconFlow, MiniMax (China or International) | | | ✓ | [Kimi](https://platform.kimi.com/console/api-keys), [GLM](https://bigmodel.cn/usercenter/proj-mgmt/apikeys), [SiliconFlow](https://cloud.siliconflow.cn/account/ak), [MiniMax](https://platform.minimax.cn/user-center/basic-information/interface-key) (the International pages are linked from the add form) |
+| MiniMax subscription (M Plan / Token Plan, China) | | | ✓ | The subscription key (starts with `sk-cp-`) on the [plan page](https://platform.minimax.cn/console/plan). It uses the plan only, never your balance; a pay-as-you-go key is refused |
+| Kimi, Zhipu GLM, SiliconFlow, MiniMax pay as you go (China or International) | | | ✓ | [Kimi](https://platform.kimi.com/console/api-keys), [GLM](https://bigmodel.cn/usercenter/proj-mgmt/apikeys), [SiliconFlow](https://cloud.siliconflow.cn/account/ak), [MiniMax](https://platform.minimax.cn/user-center/basic-information/interface-key) (the International pages are linked from the add form) |
 | Volcengine Ark (Doubao) | | | ✓ | [Ark console](https://ark.volcengine.com/region:cn-beijing/apiKey); a separate service from Volcengine speech, with its own key |
 | Azure OpenAI | | | ✓ | Azure portal → your resource → Keys and Endpoint; fill in the resource address and, as the model, the deployment name |
 | Custom (OpenAI-compatible) | | ✓ | ✓ | Any server with `/audio/transcriptions` or `/chat/completions`: its address and key |
@@ -54,12 +55,12 @@ Volcengine speech and the Ark language model are different services with differe
 
 | Service | Check on paste | Free? |
 | :-- | :-- | :-- |
-| DeepSeek, OpenAI, Anthropic, Gemini, OpenRouter, Kimi, SiliconFlow, MiniMax (International), xAI, Mistral, Groq, Azure, Ollama, LM Studio, Custom | `GET /models` with the key (OpenRouter: `/key`), which also fills the model picker | No charge is documented for it; it runs no model |
+| DeepSeek, OpenAI, Anthropic, Gemini, OpenRouter, Kimi, SiliconFlow, MiniMax (International), MiniMax subscription, xAI, Mistral, Groq, Azure, Ollama, LM Studio, Custom | `GET /models` with the key (OpenRouter: `/key`), which also fills the model picker | No charge is documented for it; it runs no model |
 | Alibaba Cloud Bailian | `GET /api/v1/models`, the model list of its own API | Same |
 | Deepgram | `GET /v1/auth/token`, documented as "a quick test to see if your key is validating correctly" | Same |
 | AssemblyAI | `GET /v2/transcript?limit=1`, a read | Same |
 | Volcengine speech | A WebSocket handshake with no audio, trying the 2.0 streaming resource `volc.seedasr.sauc.duration` and then the 1.0 one `volc.bigasr.sauc.duration`, and keeping the one that is accepted (an account that already has a resource keeps it if it works) | Billing is by audio duration and nothing is sent, but the documentation does not say a bare connection is free |
-| Zhipu GLM, Volcengine Ark, MiniMax (China) | None documented. **Test** sends one tiny chat request | May count as usage |
+| Zhipu GLM, Volcengine Ark, MiniMax pay as you go (China) | None documented. **Test** sends one tiny chat request | May count as usage |
 | Local services | Whether the address answers (sherpa-onnx: a connection with no audio). Local speech: `GET /v1/models`; 401 means the key is wrong, and no connection means the service is not running | Free |
 
 Recorded-file resources (Volcengine `volc.seedasr.auc` or `volc.bigasr.auc`) have no free check; a new account that falls back to the 1.0 streaming resource gets the 1.0 file resource with it, which is an inference from the naming.
@@ -164,7 +165,7 @@ Windows (untested): download `whisper-bin-x64.zip` from the newest build on the 
 
 ## Data and privacy
 
-Network use. The plugin contacts only the services you configure, and each only for its own role:
+Network use. The plugin contacts only the services you configure, and each only for its own role. One exception: with a MiniMax subscription, the settings page downloads the effort levels of each model from the public catalog `models.dev`; that request carries no key and nothing about you.
 
 | Role | What is sent | Where |
 | :-- | :-- | :-- |

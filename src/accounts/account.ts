@@ -1,6 +1,7 @@
 // An account is one login at one service: a key (kept in SecretStorage, never here) and that service's own settings.
 // Roles (live transcription, recorded files, language model) each point at an account that can serve them.
 import type { CompatibleEffort } from "../llm/client.ts"
+import type { EffortLevels } from "../llm/effort.ts"
 
 /** The three jobs an account can be picked for. */
 export type Role = "live" | "file" | "llm"
@@ -31,6 +32,8 @@ export interface Account {
   /** The service's own settings (endpoints, model names, region ...), filled with the service's defaults. */
   options: Record<string, unknown>
   llm: LlmOptions
+  /** The effort levels of the service's models, as last fetched. */
+  levels?: EffortLevels
 }
 
 /** Which account serves each role. An empty id means none is chosen. */

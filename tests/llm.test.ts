@@ -290,7 +290,8 @@ test("every preset is found again from its own address, names itself in both lan
   assert.equal(ids.at(-1), "custom", "Custom stays last: it is what presetById falls back to")
   for (const preset of LLM_PRESETS) {
     assert.ok(preset.name.trim(), preset.id)
-    if (preset.id === "custom" || preset.id === "azure") continue
+    // The subscription has the pay-as-you-go address, so an address alone is taken for the latter (see effort.test.ts).
+    if (preset.id === "custom" || preset.id === "azure" || preset.id === "minimax-plan") continue
     assert.equal(presetForUrl(preset.baseUrl).id, preset.id, `${preset.id} is found from its base URL`)
     if (!["openrouter", "ollama", "lmstudio"].includes(preset.id)) assert.ok(preset.model, `${preset.id} suggests a model`)
     assert.equal(preset.keyRequired, !["ollama", "lmstudio"].includes(preset.id), preset.id)
@@ -524,4 +525,15 @@ test("a reply with a broken character is asked for once more; the better of the 
   assert.deepEqual(await run("大\uFFFD\uFFFD", "大脑"), ["大脑", 2])
   assert.deepEqual(await run("大\uFFFD", "\uFFFD脑"), ["大\uFFFD", 2])
   assert.deepEqual(await run("大\uFFFD", new Error("网络中断")), ["大\uFFFD", 2])
+  // Copied from an earlier summary in the request it would come again; next to that, a new one still counts.
+  let asked = 0
+  const post = (reply: string) => async () => (asked++, { status: 200, text: JSON.stringify({ choices: [{ message: { content: reply } }] }) })
+  const request = [{ role: "user" as const, content: "原有大\uFFFD接口" }]
+  await chat(model, request, post("大\uFFFD接口"))
+  assert.equal(asked, 1)
+  await chat(model, request, post("大\uFFFD接口，心\uFFFD监测"))
+  assert.equal(asked, 3)
+  // The way round a refused JSON request is covered too.
+  const replies = [{ status: 400, text: "{}" }, "大\uFFFD", { status: 400, text: "{}" }, "大脑"]
+  assert.equal(await chat(model, [{ role: "user", content: "x" }], async () => { const r = replies.shift()!; return typeof r === "string" ? { status: 200, text: JSON.stringify({ choices: [{ message: { content: r } }] }) } : r }, { json: true }), "大脑")
 })

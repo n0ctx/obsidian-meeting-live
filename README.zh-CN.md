@@ -39,7 +39,8 @@
 | OpenAI | | ✓ | ✓ | [API Keys](https://platform.openai.com/settings/organization/api-keys) |
 | Groq | | ✓ | ✓ | [控制台](https://console.groq.com/keys) |
 | DeepSeek、Anthropic、Gemini、OpenRouter、xAI Grok、Mistral | | | ✓ | [DeepSeek](https://platform.deepseek.com/api_keys)、[Anthropic](https://platform.claude.com/settings/keys)、[Gemini](https://aistudio.google.com/apikey)、[OpenRouter](https://openrouter.ai/keys)、[xAI](https://console.x.ai/team/default/api-keys)、[Mistral](https://console.mistral.ai/api-keys) |
-| Kimi、智谱 GLM、硅基流动、MiniMax（中国内地或国际） | | | ✓ | [Kimi](https://platform.kimi.com/console/api-keys)、[GLM](https://bigmodel.cn/usercenter/proj-mgmt/apikeys)、[硅基流动](https://cloud.siliconflow.cn/account/ak)、[MiniMax](https://platform.minimax.cn/user-center/basic-information/interface-key)（国际站的页面在添加表单里有链接） |
+| MiniMax 订阅（M Plan / Token Plan，中国内地） | | | ✓ | [套餐管理](https://platform.minimax.cn/console/plan) 里的订阅 Key（`sk-cp-` 开头），只用套餐额度，不扣账户余额；填成按量付费的 Key 会被拦下 |
+| Kimi、智谱 GLM、硅基流动、MiniMax 按量付费（中国内地或国际） | | | ✓ | [Kimi](https://platform.kimi.com/console/api-keys)、[GLM](https://bigmodel.cn/usercenter/proj-mgmt/apikeys)、[硅基流动](https://cloud.siliconflow.cn/account/ak)、[MiniMax](https://platform.minimax.cn/user-center/basic-information/interface-key)（国际站的页面在添加表单里有链接） |
 | 火山方舟（豆包） | | | ✓ | [方舟控制台](https://ark.volcengine.com/region:cn-beijing/apiKey)；和火山引擎语音是两个服务，密钥各用各的 |
 | Azure OpenAI | | | ✓ | Azure 门户 → 你的资源 → 密钥和终结点；填资源地址，模型处填部署名称 |
 | 自定义（OpenAI 兼容） | | ✓ | ✓ | 任何提供 `/audio/transcriptions` 或 `/chat/completions` 的服务：填它的地址和密钥 |
@@ -54,12 +55,12 @@
 
 | 服务 | 粘贴后的检查 | 是否免费 |
 | :-- | :-- | :-- |
-| DeepSeek、OpenAI、Anthropic、Gemini、OpenRouter、Kimi、SiliconFlow、MiniMax（国际）、xAI、Mistral、Groq、Azure、Ollama、LM Studio、自定义 | 带密钥请求 `GET /models`（OpenRouter 用 `/key`），同时填充模型选择 | 文档没有写计费，也不会运行模型 |
+| DeepSeek、OpenAI、Anthropic、Gemini、OpenRouter、Kimi、SiliconFlow、MiniMax（国际）、MiniMax 订阅、xAI、Mistral、Groq、Azure、Ollama、LM Studio、自定义 | 带密钥请求 `GET /models`（OpenRouter 用 `/key`），同时填充模型选择 | 文档没有写计费，也不会运行模型 |
 | 阿里云百炼 | `GET /api/v1/models`，它自己的模型列表接口 | 同上 |
 | Deepgram | `GET /v1/auth/token`，文档说明是「检查密钥是否有效的快速测试」 | 同上 |
 | AssemblyAI | `GET /v2/transcript?limit=1`，只读 | 同上 |
 | 火山引擎语音 | 不发音频的 WebSocket 握手，先试 2.0 流式资源 `volc.seedasr.sauc.duration`，再试 1.0 的 `volc.bigasr.sauc.duration`，记下能通过的那个（账号已有的资源只要能用就保留） | 按音频时长计费且这里不发音频，但文档没有明说只建立连接不收费 |
-| 智谱 GLM、火山方舟、MiniMax（中国内地） | 文档里没有可用的接口。**测试**会发一条很小的对话请求 | 可能计入用量 |
+| 智谱 GLM、火山方舟、MiniMax 按量付费（中国内地） | 文档里没有可用的接口。**测试**会发一条很小的对话请求 | 可能计入用量 |
 | 本地服务 | 地址能否连通（sherpa-onnx：建立连接、不发音频）。本地语音：`GET /v1/models`，401 是密钥不对，连不上是服务没开 | 免费 |
 
 录音文件的资源（火山引擎 `volc.seedasr.auc` 或 `volc.bigasr.auc`）没有免费的检查方式；新账号如果流式只能用 1.0 资源，录音文件资源也会跟着改成 1.0，这是根据命名做的推断。
@@ -164,7 +165,7 @@ Windows（未测试）：从 [发布页](https://github.com/ggml-org/whisper.cpp
 
 ## 数据与隐私
 
-网络使用。插件只连接你配置的服务，每个服务只用于它自己的环节：
+网络使用。插件只连接你配置的服务，每个服务只用于它自己的环节。唯一的例外：选用「MiniMax 订阅」时，设置页会从公开目录 `models.dev` 下载各模型支持的推理档位，请求里不带密钥，也不带任何关于你的信息。
 
 | 环节 | 发送的内容 | 去向 |
 | :-- | :-- | :-- |

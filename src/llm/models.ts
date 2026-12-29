@@ -21,6 +21,8 @@ interface Listing {
   forbiddenIsNotRejection?: true
   /** The list does not need a valid key, so the key is checked at this path instead (OpenRouter's /models is not authenticated). */
   checkPath?: string
+  /** The service puts the model to start with first, so its order is kept. */
+  ordered?: true
 }
 
 const LISTINGS: Record<string, Listing | undefined> = {
@@ -45,6 +47,8 @@ const LISTINGS: Record<string, Listing | undefined> = {
   "siliconflow-intl": { from: "base", path: "/models?sub_type=chat", shape: "openai" },
   // https://platform.minimax.io/docs/api-reference/models/openai/list-models.md (only the international host is documented)
   "minimax-intl": { from: "base", path: "/models", shape: "openai" },
+  // https://platform.minimax.cn/docs/api-reference/models/openai/list-models (the flagship comes first)
+  "minimax-plan": { from: "base", path: "/models", shape: "openai", ordered: true },
   // https://docs.x.ai/openapi.json (GET /v1/models; it also lists image models)
   grok: { from: "base", path: "/models", shape: "openai", exclude: /image|imagine|video/i },
   // https://docs.mistral.ai/api/endpoint/models (each entry says whether it does chat completions)
@@ -91,7 +95,7 @@ function urlOf(config: LlmConfig, listing: Listing, path: string): string | unde
 }
 
 /** Model ids from a listing's JSON, filtered and sorted; undefined when the reply is not the shape the service documents. */
-export function parseModels(listing: Pick<Listing, "shape" | "exclude" | "keep" | "strip">, json: unknown): string[] | undefined {
+export function parseModels(listing: Pick<Listing, "shape" | "exclude" | "keep" | "strip" | "ordered">, json: unknown): string[] | undefined {
   const root = json && typeof json === "object" ? (json as Record<string, unknown>) : undefined
   const entries = listing.shape === "dashscope" ? (root?.output as { models?: unknown } | undefined)?.models : root?.data
   if (!Array.isArray(entries)) return undefined
@@ -102,7 +106,8 @@ export function parseModels(listing: Pick<Listing, "shape" | "exclude" | "keep" 
     .filter((id): id is string => typeof id === "string" && id !== "")
     .map((id) => (listing.strip ? id.replace(listing.strip, "") : id))
     .filter((id) => !listing.exclude?.test(id))
-  return [...new Set(ids)].sort((a, b) => a.localeCompare(b))
+  const unique = [...new Set(ids)]
+  return listing.ordered ? unique : unique.sort((a, b) => a.localeCompare(b))
 }
 
 export type ListOutcome =
@@ -110,6 +115,8 @@ export type ListOutcome =
   | { state: "ok"; models: string[] }
   /** The service refused the key (HTTP 401 or 403). */
   | { state: "rejected"; status: number }
+  /** The key is of a kind this service must not be given; nothing was sent. */
+  | { state: "wrongKey"; message: string }
   /** The service has no list to call (nothing documented, or it answered 404/405). */
   | { state: "none" }
   /** The call failed: no connection, or a status that says nothing about the key. */
@@ -125,6 +132,8 @@ export const hasListing = (presetId: string): boolean => !!LISTINGS[presetId]
 export async function listModels(presetId: string, config: LlmConfig, get: HttpGet): Promise<ListOutcome> {
   const listing = LISTINGS[presetId]
   if (!listing) return { state: "none" }
+  const problem = config.preset.keyProblem?.(config.apiKey)
+  if (problem) return { state: "wrongKey", message: problem }
   const headers = authHeaders(config)
   const keyUrl = listing.checkPath ? urlOf(config, listing, listing.checkPath) : undefined
   const url = urlOf(config, listing, listing.path)

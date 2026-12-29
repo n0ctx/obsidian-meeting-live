@@ -98,6 +98,8 @@ export class MeetingSession extends Events {
   savedAt = Date.now()
   minutes: MinutesState = { status: "idle" }
   arranging = false
+  /** Gives up on the request that joins topics, while one is running. */
+  private cutJoin?: () => void
   /** Asking the model who is speaking. */
   guessing: GuessState = { status: "idle" }
   error: string | undefined
@@ -778,7 +780,10 @@ export class MeetingSession extends Events {
   }
 
   async runQueue(): Promise<void> {
-    if (this.queueRunning) return
+    if (this.queueRunning) {
+      this.cutJoin?.()
+      return
+    }
     this.queueRunning = true
     try {
       // Records wait as pending, not failed, while consent is missing: nothing is lost, and they run once the user agrees.
@@ -903,6 +908,8 @@ export class MeetingSession extends Events {
    * together. Without a usable reply the board stays as it is, and the next stage asks again.
    */
   private async joinTopics(): Promise<void> {
+    // Whatever else comes up is more urgent: a slow reply is given up for the next stage or the end of the meeting.
+    const cut = new Promise<undefined>((resolve) => (this.cutJoin = () => resolve(undefined)))
     const before = this.meta.arrangement
     const board = topicBoard(this.meta.summaries, before)
     const llm = this.llmFor("overview")
@@ -911,7 +918,8 @@ export class MeetingSession extends Events {
     this.trigger("summary")
     const stages = this.meta.summaries.filter(isTopicStage).map((s) => s.index)
     try {
-      const joins = parseJoins(await llm.complete(buildJoinMessages(this.meta.title, board), { json: true }))
+      const reply = await Promise.race([llm.complete(buildJoinMessages(this.meta.title, board), { json: true }), cut])
+      const joins = reply === undefined ? undefined : parseJoins(reply)
       const joined = joins && joinTopics(joins, board, (text, sources) => unverifiedNumbers(text, sources.join("\n")).length === 0)
       // A stage summarized anew in the meantime took the arrangement back; the topics joined here may be gone.
       if (joined && this.meta.arrangement === before) this.meta.arrangement = { stages, ...joined, interim: true, createdAt: new Date().toISOString(), model: llm.model }

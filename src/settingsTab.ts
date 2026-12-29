@@ -14,6 +14,7 @@ import { listInputDevices } from "./audio/capture.ts"
 import { isNoteLanguage, t } from "./i18n/index.ts"
 import type { HttpGet, HttpPost } from "./llm/client.ts"
 import { DEFAULT_MINUTES_PROMPT } from "./llm/minutes.ts"
+import { COMMON_LEVELS, effortToSend, fetchEffortLevels } from "./llm/effort.ts"
 import { curatedModels, listModels } from "./llm/models.ts"
 import { DEFAULT_SUMMARY_FOCUS } from "./llm/summary.ts"
 import { isTranscriptCleanup, type MeetingLiveSettings } from "./settings.ts"
@@ -58,6 +59,7 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
   /** Accounts whose check is the one that may count as usage, because the service documents no free one. */
   private readonly needsTest = new Set<string>()
   private readonly open = new Set<string>()
+  private readonly levelsAsked = new Set<string>()
   private globalAdvanced = false
   private modelOther = false
   /** The add form is showing; set from outside to land on it, as the card's "Add account" does. */
@@ -104,6 +106,10 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
     this.renderPrivacy()
     this.renderAccounts()
     this.renderRoles()
+    // A service without a suggested model is asked for its current ones, so the page does not open on an empty choice.
+    this.levelsAsked.clear()
+    const llm = roleAccount(this.s, "llm")
+    if (llm?.service === "minimax-plan" && readSecret(this.app.secretStorage, llm.apiKeySecret)) inBackground(this.refreshModels(llm))
 
     new Setting(containerEl).setName(t("settings.recording")).setHeading()
     textField(new Setting(containerEl).setName(t("settings.folder.name")).setDesc(t("settings.folder.desc")), this.s, "folder", () => this.save(), "Meetings")
@@ -286,11 +292,28 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
 
   /** Keeps the list a service gave. A service with no suggested model (Custom, OpenRouter) leaves the model empty, so the first listed one fills it in. */
   private takeModels(account: Account, models: string[]): void {
+    inBackground(this.refreshLevels(account))
     this.modelLists.set(account.id, { models, source: "fetched" })
     if (this.s.roles.llm.account === account.id && !this.s.roles.llm.model) {
       this.s.roles.llm.model = models[0]
       this.save()
     }
+  }
+
+  /** Updates what is known of the models' effort levels, once for each time the page is open; without a connection the last known ones stay. */
+  private async refreshLevels(account: Account): Promise<void> {
+    const def = serviceDef(account.service)
+    const catalog = def && presetOfService(def, account.options)?.catalog
+    if (!catalog || this.levelsAsked.has(account.id)) return
+    this.levelsAsked.add(account.id)
+    const levels = await fetchEffortLevels(this.plugin.get, catalog)
+    if (!levels) {
+      this.levelsAsked.delete(account.id)
+      return
+    }
+    account.levels = levels
+    this.save()
+    this.renderAccounts()
   }
 
   private remove(account: Account): void {
@@ -303,6 +326,7 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
     this.modelLists.delete(account.id)
     this.needsTest.delete(account.id)
     this.open.delete(account.id)
+    this.levelsAsked.delete(account.id)
     this.save()
     new Notice(t("settings.removed", label))
     this.renderPrivacy()
@@ -487,6 +511,26 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
       })
   }
 
+  /** The effort of a model whose levels are known by name; a level picked for another model shows as the one that is sent. */
+  private effortLevels(el: HTMLElement, account: Account): void {
+    const model = this.s.roles.llm.account === account.id ? this.s.roles.llm.model : ""
+    const known = account.levels?.[model]
+    const setting = new Setting(el).setName(t("settings.llm.effort.name"))
+    if (known?.length === 0) {
+      setting.setDesc(t("settings.llm.effort.fixed"))
+      return
+    }
+    setting.setDesc(known ? t("settings.llm.effort.levels", model) : t("settings.llm.effort.levelsUnknown"))
+    const names: Record<string, string> = { low: t("settings.llm.effort.low"), medium: t("settings.llm.effort.medium"), high: t("settings.llm.effort.high"), xhigh: t("settings.llm.effort.xhigh"), max: t("settings.llm.effort.max") }
+    setting.addDropdown((d) => {
+      for (const level of known ?? COMMON_LEVELS) d.addOption(level, names[level] ?? level)
+      d.setValue(effortToSend(account.llm.effort, known) ?? "").onChange((v) => {
+        account.llm.effort = v
+        this.save()
+      })
+    })
+  }
+
   private llmAdvanced(el: HTMLElement, account: Account, preset: NonNullable<ReturnType<typeof presetOfService>>): void {
     const llm = account.llm
     if (preset.customHeaders) {
@@ -501,7 +545,8 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
           })
         })
     }
-    if (preset.effort !== "none") {
+    if (preset.effort === "levels") this.effortLevels(el, account)
+    else if (preset.effort !== "none") {
       new Setting(el)
         .setName(t("settings.llm.effort.name"))
         .setDesc(preset.effort === "deepseek" ? t("settings.llm.effort.deepseek") : t("settings.llm.effort.plain"))
@@ -604,6 +649,8 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
           this.save()
         }
         this.renderRoles()
+        // The effort levels shown there are the model's.
+        this.renderAccounts()
       })
     })
     if (other) {
@@ -627,9 +674,13 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
     const config = accountLlmConfig(account, readSecret(this.app.secretStorage, account.apiKeySecret), this.s.roles.llm.model)
     if (!config) return
     const outcome = await listModels(config.preset.id, config, this.plugin.get)
-    if (outcome.state === "ok" && outcome.models.length) this.takeModels(account, outcome.models)
-    else this.modelLists.set(account.id, { models: curatedModels(config.preset.id, config.preset.model), source: outcome.state === "ok" || outcome.state === "none" ? "fallback" : "failed" })
+    if (outcome.state === "ok" && outcome.models.length) {
+      this.takeModels(account, outcome.models)
+      // The service took the key, whatever an earlier check said.
+      this.status.set(account.id, { kind: "ok", text: t("settings.status.models", outcome.models.length) })
+    } else this.modelLists.set(account.id, { models: curatedModels(config.preset.id, config.preset.model), source: outcome.state === "ok" || outcome.state === "none" ? "fallback" : "failed" })
     if (outcome.state === "rejected") this.status.set(account.id, { kind: "failed", text: t("settings.status.failed", t("check.rejected", outcome.status)) })
+    if (outcome.state === "wrongKey") this.status.set(account.id, { kind: "failed", text: t("settings.status.failed", outcome.message) })
     this.renderAccounts()
     this.renderRoles()
   }

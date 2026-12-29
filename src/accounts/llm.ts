@@ -16,6 +16,7 @@ export function accountLlmConfig(account: Account, apiKey: string, model: string
     model,
     temperature: account.llm.temperature,
     effort: account.llm.effort,
+    levels: account.levels?.[model],
     headers: preset.customHeaders ? parseHeaders(account.llm.headers) : {},
     inputLimit: account.llm.inputLimit > 0 ? account.llm.inputLimit : preset.inputTokens,
   }
