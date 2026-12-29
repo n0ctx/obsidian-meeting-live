@@ -1,7 +1,7 @@
 import { tr, uiLang, type Lang } from "../i18n/index.ts"
 import { hasSpeakers, labelledText, labelPattern, speakerName } from "../meeting/speakers.ts"
-import { formatClock, parseClock, type MeetingMeta, type SummaryContent, type SummaryParagraph, type SummaryPoint, type SummaryRecord, type Utterance } from "../meeting/types.ts"
-import { MAX_KEY, isConclusion, sameTopic, shownPoints, topicPieces, type BoardTopic, type Piece, type ProposedJoin, type ProposedTopic } from "../meeting/topics.ts"
+import { formatClock, parseClock, type MeetingMeta, type SummaryContent, type SummaryParagraph, type SummaryPoint, type SummaryRecord, type TopicTable, type Utterance } from "../meeting/types.ts"
+import { isConclusion, sameTopic, shownPoints, topicPieces, type BoardTopic, type Piece, type ProposedJoin, type ProposedTopic } from "../meeting/topics.ts"
 import type { ChatMessage } from "./client.ts"
 import { spokenNumbers } from "./spokenNumbers.ts"
 
@@ -46,15 +46,16 @@ const ARRANGE_CONTRACT = `A meeting is over. Its points were noted down by topic
 - Group the points by matter. Merge topics about the same or closely related matters; examples and cases go under the matter they illustrate. At most ${MAX_TOPICS} topics, however long the meeting: usually five to ten.
 - Order topics by how much they matter to the outcome of the meeting, not by when they came up; keep related ones next to each other. Side matters go last.
 - Give every topic a name of two to eight words (at most 12 Chinese characters) that lets a reader find the matter, without what the whole meeting is about.
-- "text" is the topic's conclusion: one short sentence of at most 35 Chinese characters or 22 words with the one thing to know about the matter: where it stood at the end of the meeting. The points below it hold the rest, so do not list them. Later points override earlier ones. State the answer, amount, decision or status itself, with the condition that limits it; do not describe the conversation.
-- Use only what the points under that topic say, and only figures that appear in them, written the same way. Keep proposals, plans and expectations marked as such. Add no remarks such as "unclear" or "to be verified".
+- "text" is the topic's conclusion and stands as its heading: one short sentence of at most 28 Chinese characters or 18 words saying where the matter stood at the end of the meeting. Someone who reads the headings alone should know what came of the meeting, so it names the matter itself: not "Raised to 30%", but "First payment is raised to 30%". Later points override earlier ones. State the answer, amount, decision or status, with the condition that limits it; do not describe the conversation.
+- "brief" is what a reader reads instead of the points: two or three plain sentences, together at most 90 Chinese characters or 55 words. Say how the points hang together: what follows from what, what stands against what, what it depends on. Go on from the heading without repeating it. It is not a list of the points in prose: name the one or two figures or examples that carry the reasoning and leave the others to the points, which stay at hand. Leave it empty for a topic with a single point.
+- "table" is only for points that compare three or more things of one kind (companies, products, options, periods) on the same attributes. The first column names the things, one per row; two to five columns, at most eight rows, a few words or a figure per cell, "" where the points do not say. The brief then says what the table shows, not what is in it. Most topics have no such comparison: leave "table" out.
+- In all three use only what the points under that topic say, and only figures that appear in them, written the same way. Keep proposals, plans and expectations marked as such. Add no remarks such as "unclear" or "to be verified".
 - "points" lists the ids of the points that belong to the topic. Use every id exactly once. Do not rewrite points.
-- "key" lists the two or three of those ids that a reader who reads no others needs most: the decisive figure, the reason, the condition or the exception behind the conclusion. Not one that only repeats the conclusion, and no two that say the same.
 - Speaker labels (the word for speaker and a number) stay exactly as given.
 - Write in the same language as the points.
 
 Output one JSON object only, no code fences:
-{"topics":[{"topic":"","text":"","points":["p1","p2","p3","p4"],"key":["p1","p4"]}]}`
+{"topics":[{"topic":"","text":"","brief":"","points":["p1","p2"]},{"topic":"","text":"","brief":"","table":{"columns":["",""],"rows":[["",""],["",""],["",""]]},"points":["p3","p4","p5"]}]}`
 
 const JOIN_CONTRACT = `A meeting is running, and the board of its topics has grown too long to take in at a glance. Join topics that are about the same or closely related matters, so that about ${JOIN_TO} remain.
 
@@ -181,11 +182,22 @@ export function parseArrangement(text: string, ids: Map<string, string>): Propos
       topic: str(r.topic),
       text: str(r.text).replace(/。$/, ""),
       points: refs(r.points),
-      key: refs(r.key),
+      brief: oneLine(r.brief),
+      table: parseTable(r.table),
     }))
   } catch {
     return undefined
   }
+}
+
+/** Text for one line of a note: a line break would end the paragraph or the table row. */
+const oneLine = (v: unknown) => str(v).replace(/\s*\n\s*/g, " ")
+
+/** A table in a reply, its rows as lists or as objects by column name. */
+function parseTable(v: unknown): ProposedTopic["table"] {
+  const { columns, rows } = (v && typeof v === "object" ? v : {}) as Record<string, unknown>
+  if (!Array.isArray(columns) || !Array.isArray(rows)) return undefined
+  return { columns: columns.map(oneLine), rows: (rows as unknown[]).map((row) => (Array.isArray(row) ? row.map(oneLine) : columns.map((c) => oneLine((row as Record<string, unknown> | null)?.[str(c)])))) }
 }
 
 /** Which topics a reply puts together; undefined when it cannot be read. */
@@ -459,6 +471,8 @@ export interface BoardAnchors {
 
 /** Most new points under a topic just updated; a stage is asked for no more than this. */
 const MAX_NEW = 5
+/** Points that stand open under a topic without a brief; folding a single one more away saves no room. */
+const MAX_OPEN = 3
 
 /** The kind of callout that holds folded points. Without the plugin Obsidian shows it as an ordinary folded note. */
 export const FOLD_CALLOUT = "meeting-more"
@@ -466,7 +480,7 @@ export const FOLD_CALLOUT = "meeting-more"
 /**
  * The board as note text, short enough to take in at a glance, with every point behind it. While the meeting runs (`fresh`) the
  * topics just updated lead with their new points; every other topic is one row that unfolds into its points. Afterwards every topic
- * is listed in a line, then has a section with its conclusion and its key points, the rest folded. Every point is written once.
+ * is a section under its conclusion: the brief, a table where things are compared, and all points folded. Every point is written once.
  */
 export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, anchors: BoardAnchors, fresh?: FreshStage): string {
   const name = (entry: BoardTopic) => entry.topic || tr(lang, "note.otherTopic")
@@ -505,18 +519,35 @@ export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, a
     if (listed) out.push("")
     return out.join("\n")
   }
-  const indexed = board.length > 2
-  if (indexed) out.push(...board.map((entry) => `- ${headline(entry, shownPoints(entry).length ? pointText(entry.conclusion) : alone(entry))}`), "")
-  for (const entry of board) {
+  // A matter settled in one statement needs no section: those that matter most lead, the others close.
+  const single = (entry: BoardTopic) => shownPoints(entry).length === 0
+  const first = board.findIndex((entry) => !single(entry))
+  const row = (entry: BoardTopic) => `- ${headline(entry, alone(entry))}`
+  const lead = first < 0 ? board : board.slice(0, first)
+  if (lead.length) out.push(...lead.map(row), "")
+  const sections = board.slice(lead.length)
+  for (const entry of sections.filter((e) => !single(e))) {
     const points = shownPoints(entry)
-    if (indexed && points.length === 0) continue
-    // Folding a single point away saves no room.
-    const chosen = points.filter((p) => entry.key?.includes(p.ref))
-    // Without a choice of the model the latest stand open: what was said last counts most.
-    const key = points.length <= MAX_KEY + 1 ? points : chosen.length > 0 ? chosen : points.slice(-MAX_KEY)
-    const rest = points.filter((p) => !key.includes(p))
-    out.push(`### ${name(entry)}`, "", points.length ? pointText(entry.conclusion) : alone(entry), "", ...key.map(line), ...(key.length ? [""] : []))
+    const text = pointText(entry.conclusion)
+    if (entry.brief) {
+      out.push(`### ${text}`, "", pointText(entry.brief), "")
+      if (entry.table) out.push(...tableMarkdown(entry.table), "")
+      out.push(...fold(tr(lang, "note.pointsAll", points.length), points))
+      continue
+    }
+    // Not arranged, or arranged before briefs were written: such a conclusion needs the topic's name, and the latest points stand open.
+    const open = points.length <= MAX_OPEN + 1 ? points : points.slice(-MAX_OPEN)
+    const rest = points.slice(0, points.length - open.length)
+    out.push(`### ${name(entry)}${tr(lang, "note.topicSep")}${text}`, "", ...open.map(line), "")
     if (rest.length) out.push(...fold(tr(lang, "note.pointsRest", rest.length), rest))
   }
+  const others = sections.filter(single)
+  if (others.length) out.push(`#### ${tr(lang, "note.otherMatters")}`, ...others.map(row), "")
   return out.join("\n")
+}
+
+function tableMarkdown(table: TopicTable): string[] {
+  const row = (cells: string[]) => `| ${cells.join(" | ")} |`
+  const cell = (text: string) => pointText({ text, unverified: table.unverified }).replace(/\\?\|/g, "\\|") || "—"
+  return [row(table.columns.map(cell)), row(table.columns.map(() => "---")), ...table.rows.map((cells) => row(cells.map(cell)))]
 }

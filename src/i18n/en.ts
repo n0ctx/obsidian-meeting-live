@@ -596,6 +596,8 @@ export const en: Dictionary = {
   "note.stage": (n) => `Stage ${n}`,
   "note.justNow": "Just updated",
   "note.otherTopics": "Other topics",
+  "note.otherMatters": "Other matters",
+  "note.pointsAll": (n) => (n === 1 ? "The point behind this" : `All ${n} points`),
   "note.pointsRest": (n) => `${n} more`,
   "note.pointsMore": (topic, n) => `${topic} · ${n} more`,
   "note.otherTopic": "Other",

@@ -66,6 +66,20 @@ export interface SummaryContent {
   open: SummaryPoint[]
 }
 
+/** A topic's points told in a few connected sentences; `unverified` as in a point, against the points. */
+export interface TopicBrief {
+  text: string
+  unverified: string[]
+}
+
+/** Things of one kind side by side, one per row, named in the first column. */
+export interface TopicTable {
+  columns: string[]
+  /** As many cells as there are columns; empty where the points say nothing. */
+  rows: string[][]
+  unverified: string[]
+}
+
 /** The points of the meeting regrouped once it is over; points are named by their place in the stages (see topics.ts). */
 export interface TopicArrangement {
   /** Indexes of the stages whose points are in it; later stages are folded in as they come. */
@@ -79,8 +93,8 @@ export interface TopicArrangement {
     /** The piece its text is, word for word, when it was not written while arranging. */
     ref?: string
     points: string[]
-    /** The few of its points to show when the rest is folded away. */
-    key?: string[]
+    brief?: TopicBrief
+    table?: TopicTable
   }[]
   /** Topics only joined while the meeting ran, because there were too many; the grouping proper is still to come. */
   interim?: boolean

@@ -1301,7 +1301,8 @@
    and checkboxes cannot reach in. */
 
 .ml-sum,
-.cm-callout:has(.callout[data-callout="meeting-more"]) {
+.cm-callout:has(.callout[data-callout="meeting-more"]),
+.ml-sum + .cm-table-widget {
   --ml-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
   --ml-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --ml-radius: 8px;
@@ -1341,6 +1342,22 @@
   --checkbox-border-color: var(--ml-ink-3);
   --checkbox-border-color-hover: var(--ml-ink-2);
   --checkbox-marker-color: var(--ml-ground);
+  --table-background: transparent;
+  --table-border-color: var(--ml-line);
+  --table-border-width: 1px;
+  --table-text-size: 13px;
+  --table-text-color: var(--ml-ink);
+  --table-header-background: transparent;
+  --table-header-background-hover: transparent;
+  --table-header-size: 12px;
+  --table-header-weight: 500;
+  --table-header-color: var(--ml-ink-3);
+  --table-header-font: var(--ml-sans);
+  --table-header-border-color: var(--ml-line);
+  --table-row-background-hover: transparent;
+  --table-row-alt-background: transparent;
+  --table-row-alt-background-hover: transparent;
+  --table-column-alt-background: transparent;
   display: flow-root;
   box-sizing: border-box;
   margin: 0;
@@ -1484,8 +1501,37 @@
 .callout[data-callout="meeting-more"].callout > .callout-content { padding: 0; background: none; }
 .callout[data-callout="meeting-more"].callout > .callout-content > ul { margin: 0; }
 
+/* A comparison: hairlines between the rows and nothing else. In Live Preview the table is a widget after the panel's blank line. */
+.ml-sum table,
+.ml-sum + .cm-table-widget table {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  line-height: 1.5;
+}
+
+.ml-sum table :is(th, td),
+.ml-sum + .cm-table-widget table :is(th, td) {
+  padding: 5px 14px 5px 0;
+  border: 0;
+  border-bottom: 1px solid var(--ml-line);
+  vertical-align: top;
+  text-align: left;
+  white-space: normal;
+}
+
+/* Obsidian lets the widget reach past the text to hold its drag handles; here it keeps to the panel. */
+.markdown-source-view.mod-cm6 .ml-sum + .cm-table-widget { margin: 0 !important; padding: 0 0 4px; }
+.markdown-source-view.mod-cm6 .ml-sum + .cm-table-widget .table-wrapper { width: 100%; }
+.markdown-source-view.mod-cm6 .ml-sum + .cm-table-widget .table-cell-wrapper { padding: 5px 14px 5px 0; }
+
+/* The fold below draws no line of its own; the last row needs none either. */
+.ml-sum table tbody tr:last-child td,
+.ml-sum + .cm-table-widget table tbody tr:last-child td { border-bottom: 0; }
+
 /* Only a figure the transcript does not contain is marked, in the card's warning colours. */
 .ml-sum :is(mark, .cm-highlight),
+.ml-sum + .cm-table-widget :is(mark, .cm-highlight),
 .cm-callout:has(.callout[data-callout="meeting-more"]) :is(mark, .cm-highlight) {
   padding: 0 3px;
   border-radius: 3px;
@@ -1494,6 +1540,7 @@
 }
 
 .ml-sum :is(mark, .cm-highlight) *,
+.ml-sum + .cm-table-widget :is(mark, .cm-highlight) *,
 .cm-callout:has(.callout[data-callout="meeting-more"]) :is(mark, .cm-highlight) * { color: inherit; }
 
 /* Marker lines, and the blanks beside them, take no room; with the cursor on one it shows as written. */

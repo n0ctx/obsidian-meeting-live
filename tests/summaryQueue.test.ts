@@ -110,13 +110,13 @@ test("a failed arrangement leaves the board and says why; asking again arranges 
   await settle()
   assert.equal(session.meta.arrangement?.error, "网络中断")
   assert.deepEqual(session.arrangeBacklog.map((s) => s.index), [1, 2])
-  assert.match(files["访谈.md"], /^### 收入\n/m)
+  assert.match(files["访谈.md"], /^### 收入：/m)
   fail = false
   await session.arrangeTopics()
   await settle()
   assert.equal(session.meta.arrangement?.error, undefined)
   assert.deepEqual(session.arrangeBacklog, [])
-  assert.match(files["访谈.md"], /^### 经营与团队\n/m)
+  assert.match(files["访谈.md"], /^### 经营与团队：/m)
 })
 
 test("a grouping with too many topics is asked to merge them once; what comes back is taken, and an unusable second reply leaves the first", async () => {

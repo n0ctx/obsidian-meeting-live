@@ -1,7 +1,7 @@
 // The summary by topic. Each stage reports which topics it moved and what is new on them; here those reports become one entry per
 // topic: where it stands now, and every point made on it. After the meeting the model may regroup the points (TopicArrangement); it
 // only refers to them, so no point can get lost or reworded on the way.
-import type { SummaryParagraph, SummaryPoint, SummaryRecord, TopicArrangement } from "./types.ts"
+import type { SummaryParagraph, SummaryPoint, SummaryRecord, TopicArrangement, TopicBrief, TopicTable } from "./types.ts"
 
 export interface Piece {
   /** Stage, topic and point, counted from the stage's own content: "4.0.2"; "4.0" is the conclusion itself. */
@@ -20,8 +20,9 @@ export interface BoardTopic {
   points: Piece[]
   /** The last stage that moved it. */
   last: number
-  /** The points that matter most, as chosen when the topics were arranged. */
-  key?: string[]
+  /** Its points in a few sentences and, where they compare things, side by side; written while arranging. */
+  brief?: TopicBrief
+  table?: TopicTable
 }
 
 export const isTopicStage = (s: SummaryRecord): boolean => s.status === "done" && s.content?.layout === "topics"
@@ -71,7 +72,7 @@ export function topicBoard(summaries: SummaryRecord[], arrangement?: TopicArrang
   for (const t of arrangement?.topics ?? []) {
     const points = t.points.map((ref) => pieces.get(ref)).filter((p) => p !== undefined)
     const own = t.ref ? pieces.get(t.ref) : undefined
-    board.push({ topic: t.topic, conclusion: { text: t.text, t: t.t ?? points.at(-1)?.point.t, unverified: t.unverified }, ref: own?.ref, points, last: Math.max(0, ...[own, ...points].map((p) => p?.stage ?? 0)), key: t.key })
+    board.push({ topic: t.topic, conclusion: { text: t.text, t: t.t ?? points.at(-1)?.point.t, unverified: t.unverified }, ref: own?.ref, points, last: Math.max(0, ...[own, ...points].map((p) => p?.stage ?? 0)), brief: t.brief, table: t.table })
   }
   const arranged = new Set(arrangement?.stages)
   for (const s of stages) {
@@ -91,6 +92,8 @@ export function topicBoard(summaries: SummaryRecord[], arrangement?: TopicArrang
       entry.points = [...(replaced ? [replaced] : []), ...entry.points, ...points]
       entry.last = s.index
       entry.points = byTime(entry.points)
+      // Written before this stage, they may say what no longer holds.
+      entry.brief = entry.table = undefined
     })
   }
   return board
@@ -114,21 +117,35 @@ export interface ProposedTopic {
   topic: string
   text: string
   points: string[]
-  key?: string[]
+  brief?: string
+  table?: Omit<TopicTable, "unverified">
 }
 
 /** Whether a piece is a conclusion a stage gave, not one of its points: "4.0", not "4.0.2". */
 export const isConclusion = (ref: string): boolean => ref.split(".").length === 2
 
-/** Most points a topic shows before the rest is folded away. */
-export const MAX_KEY = 3
+/** Most columns that fit the width of a note. */
+const MAX_COLUMNS = 6
+
+/** The figures in a text that its sources do not have. */
+export type MissingFigures = (text: string, sources: string[]) => string[]
+
+/** A table worth showing: rows and columns that say nothing are gone, and at least two things are left to compare, mostly filled in. */
+function usefulTable(table: ProposedTopic["table"]): ProposedTopic["table"] {
+  if (!table) return undefined
+  const rows = table.rows.map((row) => table.columns.map((_, i) => row[i] ?? "")).filter((row) => row[0] && row.slice(1).some(Boolean))
+  const used = table.columns.map((_, i) => i).filter((i) => rows.some((row) => row[i]))
+  const cells = rows.flatMap((row) => used.slice(1).map((i) => row[i]))
+  if (rows.length < 2 || used.length < 2 || used.length > MAX_COLUMNS || cells.filter(Boolean).length * 2 < cells.length) return undefined
+  return { columns: used.map((i) => table.columns[i]), rows: rows.map((row) => used.map((i) => row[i])) }
+}
 
 /**
  * The model's grouping made whole: a point named twice stays where it was first, one it left out goes where most points of its topic
- * went, a topic without points is dropped. Every ref is stored, also of points that will not show. A conclusion must take its figures from the points under it (`trusted`); otherwise the
- * latest conclusion the stages gave stands.
+ * went, a topic without points is dropped. Every ref is stored, also of points that will not show. A conclusion must take its figures
+ * from the points under it; otherwise the latest conclusion the stages gave stands. In the brief and the table a figure no point of the meeting has is marked.
  */
-export function acceptArrangement(proposed: ProposedTopic[], board: BoardTopic[], trusted: (text: string, sources: string[]) => boolean): Omit<TopicArrangement, "stages"> | undefined {
+export function acceptArrangement(proposed: ProposedTopic[], board: BoardTopic[], missing: MissingFigures): Omit<TopicArrangement, "stages"> | undefined {
   const home = new Map(board.flatMap((entry) => topicPieces(entry).map((piece) => [piece.ref, { entry, piece }] as const)))
   const placed = new Set<string>()
   const groups = proposed
@@ -143,6 +160,9 @@ export function acceptArrangement(proposed: ProposedTopic[], board: BoardTopic[]
     if (share(target) > 0) target.refs.push(...left)
     else groups.push({ topic: entry.topic, text: entry.conclusion.text, points: [], refs: left })
   }
+  const pieces = [...home.values()].map((h) => h.piece.point)
+  const said = pieces.map((p) => p.text)
+  const doubted = new Set(pieces.flatMap((p) => p.unverified))
   return {
     topics: groups.map((g) => {
       const from = g.refs.map((ref) => home.get(ref)!)
@@ -153,11 +173,20 @@ export function acceptArrangement(proposed: ProposedTopic[], board: BoardTopic[]
         return { topic, text: point.text, t: point.t, unverified: point.unverified, ref, points: [] }
       }
       const texts = from.map((f) => f.piece.point.text)
-      const text = g.text && trusted(g.text, texts) ? g.text : latest.conclusion.text
+      const text = g.text && missing(g.text, texts).length === 0 ? g.text : latest.conclusion.text
       // A doubtful figure stays doubtful when the conclusion repeats it.
       const unverified = [...new Set([...from.flatMap((f) => f.piece.point.unverified), ...latest.conclusion.unverified])]
-      const key = [...new Set(g.key)].filter((ref) => g.refs.includes(ref)).slice(0, MAX_KEY)
-      return { topic, text, unverified, points: byTime(from.map((f) => f.piece)).map((p) => p.ref), ...(key.length > 0 && { key }) }
+      // The points may be split between topics otherwise than the text drew on them: a figure from another topic was still said.
+      const doubts = (written: string) => [...new Set([...unverified, ...missing(written, texts).filter((n) => doubted.has(n) || missing(n, said).length > 0)])]
+      const table = usefulTable(g.table)
+      return {
+        topic,
+        text,
+        unverified,
+        points: byTime(from.map((f) => f.piece)).map((p) => p.ref),
+        ...(g.brief && { brief: { text: g.brief, unverified: doubts(g.brief) } }),
+        ...(table && { table: { ...table, unverified: doubts([table.columns, ...table.rows].flat().join("\n")) } }),
+      }
     }),
   }
 }
@@ -173,7 +202,7 @@ export interface ProposedJoin {
  * The board with topics joined that the model put together, while the meeting runs. A topic that joins no other stays word for word,
  * also when the model renamed it: a reader who looks for it finds it as it was. Undefined when that leaves no fewer topics.
  */
-export function joinTopics(proposed: ProposedJoin[], board: BoardTopic[], trusted: (text: string, sources: string[]) => boolean): Omit<TopicArrangement, "stages"> | undefined {
+export function joinTopics(proposed: ProposedJoin[], board: BoardTopic[], missing: MissingFigures): Omit<TopicArrangement, "stages"> | undefined {
   const taken = new Set<number>()
   const joins = proposed.map((p) => ({ ...p, from: p.from.filter((i) => board[i] && !taken.has(i) && taken.add(i)) })).filter((p) => p.from.length > 1)
   if (joins.length === 0) return undefined
@@ -181,12 +210,12 @@ export function joinTopics(proposed: ProposedJoin[], board: BoardTopic[], truste
     const join = joins.find((j) => j.from.includes(i))
     if (!join) {
       const { text, t, unverified } = entry.conclusion
-      return [{ topic: entry.topic, text, t, unverified, ref: entry.ref, points: entry.points.map((p) => p.ref), ...(entry.key && { key: entry.key }) }]
+      return [{ topic: entry.topic, text, t, unverified, ref: entry.ref, points: entry.points.map((p) => p.ref), ...(entry.brief && { brief: entry.brief }), ...(entry.table && { table: entry.table }) }]
     }
     // The joined topic stands where the first of its parts stood.
     if (Math.min(...join.from) !== i) return []
     const parts = join.from.map((k) => board[k])
-    return acceptArrangement([{ topic: join.topic, text: join.text, points: parts.flatMap((p) => topicPieces(p).map((piece) => piece.ref)) }], parts, trusted)?.topics ?? []
+    return acceptArrangement([{ topic: join.topic, text: join.text, points: parts.flatMap((p) => topicPieces(p).map((piece) => piece.ref)) }], parts, missing)?.topics ?? []
   })
   return { topics }
 }

@@ -920,7 +920,7 @@ export class MeetingSession extends Events {
     try {
       const reply = await Promise.race([llm.complete(buildJoinMessages(this.meta.title, board), { json: true }), cut])
       const joins = reply === undefined ? undefined : parseJoins(reply)
-      const joined = joins && joinTopics(joins, board, (text, sources) => unverifiedNumbers(text, sources.join("\n")).length === 0)
+      const joined = joins && joinTopics(joins, board, (text, sources) => unverifiedNumbers(text, sources.join("\n")))
       // A stage summarized anew in the meantime took the arrangement back; the topics joined here may be gone.
       if (joined && this.meta.arrangement === before) this.meta.arrangement = { stages, ...joined, interim: true, createdAt: new Date().toISOString(), model: llm.model }
     } catch (error) {
@@ -964,7 +964,7 @@ export class MeetingSession extends Events {
         return second?.some((topic) => topic.points.length > 0) ? second : first
       }
       const proposed = board.length === 1 && ids.size <= 8 ? board.map((b) => ({ topic: b.topic, text: b.conclusion.text, points: topicPieces(b).map((p) => p.ref) })) : await ask()
-      const accepted = proposed && acceptArrangement(proposed, board, (text, sources) => unverifiedNumbers(text, sources.join("\n")).length === 0)
+      const accepted = proposed && acceptArrangement(proposed, board, (text, sources) => unverifiedNumbers(text, sources.join("\n")))
       if (!accepted) throw new Error(t("session.arrangeUnreadable"))
       // A stage summarized anew in the meantime took the arrangement back; what was sorted here no longer fits it.
       if (this.meta.arrangement === before) this.meta.arrangement = { stages, ...accepted, createdAt: new Date().toISOString(), model: llm.model }
@@ -1051,7 +1051,16 @@ export class MeetingSession extends Events {
   private board(stages: SummaryRecord[], speakers: SpeakerName[] | undefined): BoardTopic[] {
     const names = namesWithin({ ...this.meta, speakers }, this.utterances)
     const word = (text: string) => nameSpeakers(text, names)
-    const arrangement = this.meta.arrangement && { ...this.meta.arrangement, topics: this.meta.arrangement.topics.map((a) => ({ ...a, topic: word(a.topic), text: word(a.text) })) }
+    const arrangement = this.meta.arrangement && {
+      ...this.meta.arrangement,
+      topics: this.meta.arrangement.topics.map((a) => ({
+        ...a,
+        topic: word(a.topic),
+        text: word(a.text),
+        brief: a.brief && { ...a.brief, text: word(a.brief.text) },
+        table: a.table && { ...a.table, columns: a.table.columns.map(word), rows: a.table.rows.map((row) => row.map(word)) },
+      })),
+    }
     const board = topicBoard(stages, arrangement)
     const arranged = this.arrangedStages
     const moved = (b: BoardTopic) => (arranged.has(b.last) ? 0 : b.last)

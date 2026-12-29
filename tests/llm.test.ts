@@ -90,7 +90,11 @@ test("the arrange request names every point, and its reply is read back to them"
   assert.match(messages[0].content, /关注订单/)
   assert.match(messages[1].content, /Topic: 经营\nConclusion so far: 收入增长\np1\. 收入 3\.2 亿 \[00:00:01\]\np2\. 收入增长 \[00:00:01\]$/)
   assert.deepEqual([...ids], [["p1", "1.0.0"], ["p2", "1.0"]])
-  assert.deepEqual(parseArrangement('{"topics":[{"topic":"经营","text":"增长。","points":["P2","p9",1],"key":["p1","p9"]}]}', ids), [{ topic: "经营", text: "增长", points: ["1.0"], key: ["1.0.0"] }])
+  assert.deepEqual(parseArrangement('{"topics":[{"topic":"经营","text":"增长。","points":["P2","p9",1]}]}', ids), [{ topic: "经营", text: "增长", points: ["1.0"], brief: "", table: undefined }])
+  const [told] = parseArrangement(JSON.stringify({ topics: [{ topic: "经营", text: "增长", brief: "订单多了，\n收入随之增长。", table: { columns: ["年", "收入"], rows: [["2025", 3], { 年: "2026", 收入: "3.2 亿" }, null] }, points: ["p1"] }] }), ids)!
+  assert.equal(told.brief, "订单多了， 收入随之增长。", "one paragraph")
+  assert.deepEqual(told.table, { columns: ["年", "收入"], rows: [["2025", "3"], ["2026", "3.2 亿"], ["", ""]] })
+  for (const table of ["无", [], { columns: ["年"] }, null]) assert.equal(parseArrangement(JSON.stringify({ topics: [{ topic: "a", text: "b", table, points: ["p1"] }] }), ids)![0].table, undefined)
   for (const bad of ["抱歉", '{"paragraphs":[]}', "[]"]) assert.equal(parseArrangement(bad, ids), undefined)
 })
 
@@ -491,7 +495,7 @@ test("the default prompts are in English, say to answer in the transcript's lang
   for (const prompt of [stage, arrange, DEFAULT_MINUTES_PROMPT, DEFAULT_SUMMARY_FOCUS]) assert.doesNotMatch(prompt, han)
   for (const prompt of [stage, arrange, DEFAULT_MINUTES_PROMPT]) assert.match(prompt, /same language as the (transcript|points)/)
   assert.match(stage, /at most 40 Chinese characters or 25 words/)
-  assert.match(arrange, /at most 35 Chinese characters or 22 words/)
+  assert.match(arrange, /at most 28 Chinese characters or 18 words/)
   assert.equal(loadSettings({ summaryFocus: OLD_SUMMARY_FOCUS }).settings.summaryFocus, DEFAULT_SUMMARY_FOCUS, "the old default follows the new one")
   assert.equal(loadSettings({ summaryFocus: `${OLD_SUMMARY_FOCUS}\n我们是投资人` }).settings.summaryFocus, `${OLD_SUMMARY_FOCUS}\n我们是投资人`, "the user's own stays")
 })

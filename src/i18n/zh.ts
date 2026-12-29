@@ -596,6 +596,8 @@ export const zh = {
   "note.stage": (n: number) => `阶段 ${n}`,
   "note.justNow": "刚更新",
   "note.otherTopics": "其他主题",
+  "note.otherMatters": "其他事项",
+  "note.pointsAll": (n: number) => `全部 ${n} 条要点`,
   "note.pointsRest": (n: number) => `其余 ${n} 条`,
   "note.pointsMore": (topic: string, n: number) => `${topic} · 其余 ${n} 条`,
   "note.otherTopic": "其他",
