@@ -240,7 +240,8 @@ export function parseSummary(text: string, utterances: Utterance[], board: Board
   const known = board.flatMap((entry) => [entry.conclusion, ...entry.points.map((p) => p.point)]).filter((p) => p.unverified.length === 0)
   const source = [...utterances.map((u) => u.text), ...known.map((p) => p.text)].join("\n")
   const point = (record: Record<string, unknown>): SummaryPoint => {
-    const body = str(record.text)
+    // Entries of a list, not sentences of a text: some come with a full stop, some without.
+    const body = str(record.text).replace(/。$/, "")
     return { text: body, t: snapTime(record.t, utterances), unverified: unverifiedNumbers(body, source) }
   }
   // Some models answer with the key of the layout they know best.

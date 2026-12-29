@@ -134,3 +134,11 @@ test("stages with nothing of substance say so once", () => {
   const meta = { ...meetingMeta(), overview: undefined, summaries: [reports(1), reports(2)] }
   assert.match(fakeSession({ meta }).session.noteSummary().markdown, /^到目前为止没有可提炼的实质内容。$/m)
 })
+
+test("a point noted again by a later stage is listed once; one that says more or something else stays", () => {
+  const [entry] = topicBoard([
+    reports(1, ["付款", "分三期", 1000, ["首笔不低于 30%", 1000], ["对方同意先解冻", 1100]]),
+    reports(2, ["付款", "分三期付清", 2000, ["首笔不低于 30%", 2000], ["首笔不低于 35%", 2100], ["对方不同意先解冻", 2200]]),
+  ])
+  assert.deepEqual(entry.points.map((x) => [x.point.text, x.point.t]), [["首笔不低于 30%", 1000], ["对方同意先解冻", 1100], ["首笔不低于 35%", 2100], ["对方不同意先解冻", 2200]])
+})

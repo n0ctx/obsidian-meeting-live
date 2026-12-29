@@ -58,6 +58,13 @@ function keepReplaced(entry: BoardTopic, replaced: Piece | undefined): void {
   if (replaced && !covered(replaced.point.text, [entry.conclusion.text, ...entry.points.map((p) => p.point.text)])) entry.points.push(replaced)
 }
 
+/** The points without those another point of the topic says too: a stage does not see the points before it and may note one again. */
+function distinct(points: Piece[]): Piece[] {
+  const kept = [...points]
+  for (let i = kept.length - 1; i >= 0; i--) if (kept.some((other, k) => k !== i && covered(kept[i].point.text, [other.point.text], 0.1))) kept.splice(i, 1)
+  return kept
+}
+
 function piecesOf(stages: SummaryRecord[]): Map<string, Piece> {
   const pieces = new Map<string, Piece>()
   for (const s of stages) {
@@ -99,6 +106,7 @@ export function topicBoard(summaries: SummaryRecord[], arrangement?: TopicArrang
       entry.points = byTime(entry.points)
     })
   }
+  for (const entry of board) entry.points = distinct(entry.points)
   return board
 }
 
