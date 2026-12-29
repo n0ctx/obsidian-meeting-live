@@ -4,7 +4,7 @@ import { AsrStreamer } from "../src/asr/streamer.ts"
 import { AsrError, type AsrConnectionHandlers } from "../src/asr/contract.ts"
 import { buildSummaryMessages, hasUnverified, parseSummary, splitFigures, unverifiedNumbers } from "../src/llm/summary.ts"
 import { acceptGuesses, buildGuessMessages, parseGuesses, pickLines } from "../src/llm/speakerGuess.ts"
-import { placeSummary, summaryRegion } from "../src/meeting/noteSummary.ts"
+import { placeSummary, rewordedTodos, summaryRegion } from "../src/meeting/noteSummary.ts"
 import { MeetingSession, type SessionEnv } from "../src/meeting/session.ts"
 import { cleanName, nameSpeakers, namesWithin, stretchStarts, stretchesUnsure, voicesOf, withLegend, withNames } from "../src/meeting/speakerNames.ts"
 import { parseTranscript, utteranceLine } from "../src/meeting/transcriptFormat.ts"
@@ -20,6 +20,9 @@ const names = (entries: Record<string, string>) => new Map(Object.entries(entrie
 test("a speaker's number is not a figure to check, and a real figure beside it still is", () => {
   assert.deepEqual(unverifiedNumbers("说话人3提出投资2亿", "提出投资两亿"), ["2"])
   assert.deepEqual(unverifiedNumbers("Speaker 3 agreed", "agreed"), [])
+  assert.deepEqual(unverifiedNumbers("说话人1、3认为可行", "可行"), [])
+  assert.deepEqual(unverifiedNumbers("smart speaker 300万台", "音箱"), ["300"])
+  assert.deepEqual(unverifiedNumbers("说话人1和3个客户签约", "签约"), ["3"])
   // A summary stored by an earlier version lists the label's number; it must not be highlighted, while the same number as a figure is.
   const stored = { text: "说话人3认为需要3年", unverified: ["3"] }
   assert.deepEqual(splitFigures(stored).filter((p) => p.unverified).map((p) => p.text), ["3"])
@@ -38,6 +41,14 @@ test("labels in a summary read as names, in either language, and only whole labe
   assert.equal(nameSpeakers("说话人3（林总）与林总（说话人 3）", n), "林总与林总")
   assert.equal(nameSpeakers("说话人1、3认为", n), "方宁、林总认为")
   assert.equal(nameSpeakers("说话人1、2认为", n), "说话人1、2认为", "a half-named list would read as a number standing alone")
+  for (const [text, named] of [
+    ["说话人1和3个客户签约", "方宁和3个客户签约"],
+    ["说话人 1 与 3 月签约", "方宁与 3 月签约"],
+    ["预算归说话人1、3天内给", "预算归方宁、3天内给"],
+    ["说话人1和3分别表示", "方宁和林总分别表示"],
+    ["loudspeaker 3, keynote speaker 1", "loudspeaker 3, keynote speaker 1"],
+    ["Speakers 1 and 3 agreed", "方宁 and 林总 agreed"],
+  ]) assert.equal(nameSpeakers(text, n), named)
   assert.equal(nameSpeakers("说话人3 $&", names({ "3": "$& 总" })), "$& 总 $&", "a name is text, not a replacement pattern")
 })
 
@@ -65,6 +76,7 @@ test("meetings from before connections were noted split at audio segments, and s
   assert.deepEqual(stretchStarts(old), [0, 60_000])
   assert.equal(stretchesUnsure(old), false)
   assert.equal(stretchesUnsure({ ...old, asrLogIds: ["a", "b", "c"] }), true)
+  assert.equal(stretchesUnsure({ ...old, asrLogIds: [] }), true, "a service that gives connections no id")
   // Continued by this version: what it recorded is certain, the part before is as unsure as it was.
   assert.deepEqual(stretchStarts({ ...old, segments: [...old.segments, segment(120_000)], voiceStarts: [120_000, 130_000] }), [0, 60_000, 120_000, 130_000])
   assert.equal(stretchesUnsure({ segments: [segment(0)], voiceStarts: [0, 5000], asrLogIds: ["a", "b"] }), false)
@@ -91,19 +103,19 @@ test("the streamer reports where each connection's sentences begin", async () =>
 
 // ---------------------------------------------------------------- the note and the transcript file
 
-test("a ticked to-do stays ticked when its speaker is named and renamed, and no other one is ticked", () => {
+test("a tick follows its to-do through naming, renaming and clearing, however alike the others are", () => {
   const note = (body: string) => `\`\`\`meeting-live\nid: m-1\n\`\`\`\n\n${summaryRegion("m-1", body)}\n`
-  const place = (before: string, body: string, people: string[]) => {
-    const edit = placeSummary(before, "m-1", body, people)!
-    return before.slice(0, edit.from) + edit.text + before.slice(edit.to)
+  const reword = (ticked: string, before: string, after: string) => {
+    const edit = placeSummary(note(ticked), "m-1", after, rewordedTodos(before, after))!
+    return edit.text.match(/^- \[.\] .*$/gm)
   }
-  const first = note("- [x] 说话人==3==发报表 [[t#^t1-2|00:01]]\n- [ ] 说话人1约时间")
-  const named = place(first, "- [ ] 林总发报表 [[t#^t1-2|00:01]]\n- [ ] 说话人1约时间", ["林总"])
-  assert.match(named, /- \[x\] 林总发报表/)
-  assert.match(named, /- \[ \] 说话人1约时间/)
-  assert.match(place(named, "- [ ] 周总发报表 [[t#^t1-2|00:01]]\n- [ ] 说话人1约时间", ["周总", "林总"]), /- \[x\] 周总发报表/)
-  // Two that differ only in who does them: which one was ticked cannot be told, so neither is.
-  assert.doesNotMatch(place(first, "- [ ] 林总发报表\n- [ ] 周总发报表", ["林总", "周总"]), /\[x\]/)
+  const link = " [[t#^t1-2|00:01]]"
+  assert.deepEqual(reword(`- [x] 说话人==3==发报表${link}\n- [ ] 说话人1约时间`, `- [ ] 说话人3发报表${link}\n- [ ] 说话人1约时间`, `- [ ] 林总发报表${link}\n- [ ] 说话人1约时间`), [`- [x] 林总发报表${link}`, "- [ ] 说话人1约时间"], "an earlier version highlighted the number")
+  assert.deepEqual(reword("- [x] 说话人1发材料\n- [ ] 说话人2发材料", "- [ ] 说话人1发材料\n- [ ] 说话人2发材料", "- [ ] 方宁发材料\n- [ ] 林总发材料"), ["- [x] 方宁发材料", "- [ ] 林总发材料"], "two people with one task")
+  assert.deepEqual(reword("- [x] 林总发材料\n- [ ] 周总发材料", "- [ ] 林总发材料\n- [ ] 周总发材料", "- [ ] 周总发材料\n- [ ] 林总发材料"), ["- [x] 周总发材料", "- [ ] 林总发材料"], "names given the wrong way round and swapped")
+  assert.deepEqual(reword("- [x] 林总下周给报表", "- [ ] 林总下周给报表", "- [ ] 说话人 2（林总）下周给报表"), ["- [x] 说话人 2（林总）下周给报表"])
+  const other = placeSummary(note("- [x] 给林总发报表"), "m-1", "- [ ] 给周总发报表")!
+  assert.doesNotMatch(other.text, /\[x\]/, "another task is not the ticked one")
 })
 
 test("the transcript file says who is who in one line that comes and goes, and its sentences stay as they were", () => {
@@ -142,6 +154,10 @@ test("a proposal says no more than was said, and not of a voice that uses the na
   assert.deepEqual(accept([...TALK, say(9000, "2", "我是林总")], "2", "林总"), ["林总"])
   assert.deepEqual(accept([say(1000, "1", "我是跟林总说过的")], "1", "林总"), [])
   assert.deepEqual(accept([say(1000, "1", "我是林总的助理")], "1", "林总"), [])
+  for (const [text, name] of [["我是林总介绍来的", "林总"], ["我是代林总参加的", "林总"], ["我是林总那边的小王", "林总"], ["这里是林总办公室吗", "林总"], ["我是林总秘书", "林总"], ["I'm calling Bob later", "Bob"], ["I'm not Bob", "Bob"], ["I'm with Alice today", "Alice"], ["this is for Carol", "Carol"]]) assert.deepEqual(accept([say(1000, "1", text)], "1", name), [], text)
+  for (const [text, name] of [["大家好我是方宁", "方宁"], ["我是远景资本的方宁，今天主要来听", "方宁"], ["我是远景资本方宁", "方宁"], ["Hi, I'm Bob.", "Bob"]]) assert.deepEqual(accept([say(1000, "1", text)], "1", name), [name], text)
+  const three = [say(1000, "1", "林总您好"), say(2000, "2", "好"), say(3000, "3", "嗯")]
+  assert.deepEqual(acceptGuesses(["2", "3"].map((label) => ({ label, name: "林总", t: "00:00:01" })), three, voicesOf({ segments: [segment(0)] }, three), []), [], "one line, two voices")
   const far = [say(1000, "1", "林总您好"), ...[2, 3, 4].map((n) => say(n * 1000, "3", "嗯")), say(9000, "2", "好")]
   assert.deepEqual(accept(far, "2", "林总"), [], "said nowhere near the voice")
 })
@@ -262,6 +278,24 @@ test("proposals are kept apart from names until they are taken, survive a reload
   await session.nameSpeakers([{ id: "2", from: 0, name: "林舟" }])
   assert.deepEqual(session.openGuesses, [])
   assert.equal(session.meta.speakerGuesses, undefined)
+})
+
+test("asking again keeps what was proposed before, and a note that cannot be written is reported, its tick carried over later", async () => {
+  let asked = 0
+  const { session, files } = meeting(() => (asked++ ? '{"speakers":[]}' : '{"speakers":[{"label":"说话人 2","name":"林总","t":"00:00:01"}]}'))
+  await session.guessSpeakers()
+  await session.guessSpeakers()
+  assert.deepEqual([asked, session.openGuesses.map((g) => g.name)], [2, ["林总"]])
+
+  await session.publishSummary()
+  files.set("会.md", files.get("会.md")!.replace("- [ ]", "- [x]"))
+  const store = (session as unknown as { env: { store: { editNote: unknown } } }).env.store
+  const editNote = store.editNote
+  store.editNote = async () => Promise.reject(new Error("EBUSY"))
+  await assert.rejects(session.nameSpeakers([{ id: "2", from: 0, name: "林总" }]), /EBUSY/)
+  store.editNote = editNote
+  await session.publishSummary()
+  assert.match(files.get("会.md")!, /- \[x\] 林总下周给报表/)
 })
 
 test("nothing is asked without consent, a model or an unnamed voice, and a failure leaves names and note alone", async () => {

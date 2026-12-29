@@ -100,12 +100,16 @@ export function parseGuesses(text: string): RawGuess[] | undefined {
 
 const NOT_A_NAME = /说话人|speaker|unknown|未知|不详|主持人|投资人|创始人|股东|公司|[，。,;；:：？?！!]/i
 
-/** Whether a line has its own speaker say this name as theirs: "我是远景的林舟", but not "我是跟林总说" or "我是林总的助理". */
+/**
+ * Whether a line has its own speaker say this name as theirs: "我是林舟", "我是远景的林舟", "I'm Bob". The name has to follow at once, but
+ * for where the person is from, and nothing may hang on it: "我是跟林总说" and "我是林总的助理" are someone else.
+ */
 function introduces(text: string, name: string): boolean {
-  const at = text.indexOf(name)
-  if (at < 0 || /^\s*(?:的|'s\b)/.test(text.slice(at + name.length))) return false
-  const lead = /(?:我是|我叫|我姓|这边是|这里是|叫我|本人|I'm|I am|my name is|this is)([^，。,.]{0,12})$/i.exec(text.slice(0, at))?.[1]
-  return lead !== undefined && !/[跟和给对找问替帮听把被让说]/.test(lead)
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    const before = /(?:(?:我是|我叫|我姓|这边是|这里是|叫我|我的名字是)\s*([^，。,.\s]{2,12}(?:的|资本|科技|投资|公司|集团|银行|基金|证券|创投|事务所|律所))?\s*|\b(?:I'm|I am|my name is|this is)\s+)$/i.exec(text.slice(0, at))
+    if (before && !/[跟和给对找问替代帮听把被让说陪]/.test(before[1] ?? "") && /^(?:$|[\s，。,.、！!？?；;：:]|[啊呀哈吧呢]|来自|负责|今天|现在)/.test(text.slice(at + name.length))) return true
+  }
+  return false
 }
 
 const TITLES = "总|老师|博士|博|教授|主任|经理|律师|院长|所长|处长|董事长|董|工|先生|女士|哥|姐"
@@ -153,5 +157,7 @@ export function acceptGuesses(raw: RawGuess[], lines: Utterance[], voices: Voice
     if (own.length && !own.some((u) => introduces(u.text, u.said!))) continue
     accepted.set(voice.id, { id: voice.id, from: voice.from, name: said, t: Math.round(lines[best].startMs) })
   }
-  return [...accepted.values()]
+  // One line cannot show two voices to be the same person: whom it meant is not known, so neither gets the name.
+  const all = [...accepted.values()]
+  return all.filter((g) => !all.some((o) => o !== g && o.name === g.name && o.t === g.t))
 }

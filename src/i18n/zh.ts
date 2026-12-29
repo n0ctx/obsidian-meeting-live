@@ -439,7 +439,7 @@ export const zh = {
   "speaker.nameThem": "写上名字…",
   "speakers.title": "谁在说话",
   "speakers.intro": "听一句，写上名字。转写和笔记里已有的摘要都会跟着改，写错了随时能改回来。同一个人被分成几个编号时，填同一个名字。",
-  "speakers.unsure": "这场会议中途重连过，旧版本没有记下是什么时候。同一个编号前后可能是两个人，请多听几句再确认。",
+  "speakers.unsure": "这场会议中途可能重连过，旧版本没有记下是什么时候。同一个编号前后可能是两个人，请多听几句再确认。",
   "speakers.stretchFirst": (_clock: string) => "从开头起",
   "speakers.stretch": (clock: string) => `从 ${clock} 起（重新连接后，编号重新开始）`,
   "speakers.share": (clock: string, percent: number, lines: number) => `说了 ${clock} · ${percent}% · ${lines} 句`,

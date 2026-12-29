@@ -439,7 +439,7 @@ export const en: Dictionary = {
   "speaker.nameThem": "Name them…",
   "speakers.title": "Who is speaking",
   "speakers.intro": "Listen to a line and write the name. The transcript and the summaries already in the note follow, and you can change a name at any time. When one person was split into several numbers, give them the same name.",
-  "speakers.unsure": "Recognition reconnected during this meeting, and the version that recorded it did not note when. One number may be two people, so listen to a few lines before you confirm.",
+  "speakers.unsure": "Recognition may have reconnected during this meeting, and the version that recorded it did not note when. One number may be two people, so listen to a few lines before you confirm.",
   "speakers.stretchFirst": (_clock) => "From the start",
   "speakers.stretch": (clock) => `From ${clock} (numbers start over after a reconnect)`,
   "speakers.share": (clock, percent, lines) => `Spoke ${clock} · ${percent}% · ${lines} ${lines === 1 ? "line" : "lines"}`,

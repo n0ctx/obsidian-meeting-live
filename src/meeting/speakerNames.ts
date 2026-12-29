@@ -2,7 +2,7 @@
 // a label within one stretch of the meeting, never to the number alone. Names live in meeting.json only: the transcript lines and the
 // stored summaries keep their labels and are worded with the names where they are shown, so a name can be changed or taken back at any time.
 import { tr, type Lang } from "../i18n/index.ts"
-import { labelledText, speakerColor, speakerName } from "./speakers.ts"
+import { labelPattern, labelledText, speakerColor, speakerName } from "./speakers.ts"
 import { formatClock, type MeetingMeta, type SpeakerName, type SummaryContent, type SummaryPoint, type Utterance } from "./types.ts"
 
 /** One voice: a label within one stretch, with how much it said. */
@@ -38,12 +38,14 @@ export function stretchOf(starts: number[], ms: number): number {
 
 /**
  * Whether labels may have started over at a moment nobody noted: audio recorded before connections were noted, with more of them than
- * audio segments. A name may then cover two people.
+ * audio segments, or an unknown number. A name may then cover two people.
  */
 export function stretchesUnsure(meta: VoiceMeta & Pick<MeetingMeta, "asrLogIds">): boolean {
   const recorded = meta.voiceStarts ?? []
   const before = meta.segments.filter((s) => Math.floor(s.startMs) < (recorded.length ? Math.min(...recorded) : Infinity)).length
-  return before > 0 && (meta.asrLogIds?.length ?? 0) - recorded.length > before
+  // Only some services give each connection an id to count; where there is none, a reconnect cannot be ruled out.
+  const connections = meta.asrLogIds?.length ?? 0
+  return before > 0 && (connections === 0 || connections - recorded.length > before)
 }
 
 export function nameAt(meta: VoiceMeta, id: string | undefined, ms: number, starts = stretchStarts(meta)): string | undefined {
@@ -127,11 +129,11 @@ const HAN = "\\u3400-\\u9fff"
 export function nameSpeakers(text: string, names: Map<string, string>): string {
   if (names.size === 0) return text
   const ids = [...names.keys()].sort((a, b) => b.length - a.length).map(escape).join("|")
-  const label = new RegExp(`(?:说话人|[Ss]peaker)\\s?(${ids})(?![A-Za-z0-9]|\\.\\d)((?:\\s?[、和与/]\\s?\\d{1,2}(?![\\d.%]))*)( (?=[${HAN}]))?`, "g")
+  const label = new RegExp(`${labelPattern(ids).source}( (?=[${HAN}]))?`, "g")
   let result = text.replace(label, (whole, id: string, list: string, space: string | undefined) => {
-    const others = [...list.matchAll(/([、和与/])\s?(\d+)/g)]
+    const others = [...list.matchAll(/(\s?(?:[、和与/]|,|and|&)\s?)(\d+)/g)]
     if (others.some((m) => !names.has(m[2]))) return whole
-    const named = names.get(id)! + others.map((m) => m[1] + names.get(m[2])!).join("")
+    const named = names.get(id)! + others.map((m) => (/[a-z&,]/.test(m[1]) ? m[1] : m[1].trim()) + names.get(m[2])!).join("")
     return named + (space && !new RegExp(`[${HAN}]$`).test(named) ? space : "")
   })
   // The model was told who is who and may have written both: "说话人 3（林总）", "林总（说话人 3）".

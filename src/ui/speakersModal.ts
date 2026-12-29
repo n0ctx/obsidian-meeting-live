@@ -1,4 +1,4 @@
-import { AbstractInputSuggest, Modal, Notice, setIcon, type App } from "obsidian"
+import { AbstractInputSuggest, type EventRef, Modal, Notice, setIcon, type App } from "obsidian"
 import { inBackground } from "../background.ts"
 import { t } from "../i18n/index.ts"
 import { MIN_VOICE_LINES } from "../llm/speakerGuess.ts"
@@ -63,6 +63,9 @@ export class SpeakersModal extends Modal {
   private takeAllButton!: HTMLButtonElement
   private audio: HTMLAudioElement | undefined
   private playing: HTMLElement | undefined
+  /** The state of the proposals the list was drawn with. */
+  private shown = ""
+  private listener: EventRef | undefined
 
   constructor(app: App, session: MeetingSession, options: SpeakersOptions) {
     super(app)
@@ -90,6 +93,8 @@ export class SpeakersModal extends Modal {
     buttons.createEl("button", { text: t("common.cancel") }).addEventListener("click", () => this.close())
     buttons.createEl("button", { cls: "mod-cta", text: t("speakers.save") }).addEventListener("click", () => this.save())
     this.render()
+    this.shown = this.guessState()
+    this.listener = session.on("change", () => this.onSessionChange())
     const focus = this.options.focus
     const voice = focus && session.voices.find((v) => key(v) === key(focus))
     if (voice && voice.lines.length < MIN_VOICE_LINES && !this.showFew) {
@@ -99,6 +104,28 @@ export class SpeakersModal extends Modal {
     const input = (focus && this.inputs.get(key(focus))) ?? [...this.inputs.values()].find((i) => !i.value)
     input?.focus()
     input?.scrollIntoView({ block: "center" })
+  }
+
+  private guessState(): string {
+    return JSON.stringify([this.session.guessing, this.session.openGuesses])
+  }
+
+  /** The model may be asked by the meeting itself, when it ends: what comes of it shows here too, without disturbing who is typing. */
+  private onSessionChange(): void {
+    const state = this.guessState()
+    if (state === this.shown) return
+    this.shown = state
+    const typing = [...this.inputs].find(([, input]) => input === document.activeElement)
+    const caret = typing?.[1].selectionStart ?? null
+    const scroll = this.listEl.scrollTop
+    this.render()
+    this.listEl.scrollTop = scroll
+    const input = typing && this.inputs.get(typing[0])
+    input?.focus({ preventScroll: true })
+    input?.setSelectionRange(caret, caret)
+    const { guessing } = this.session
+    this.statusEl.toggleClass("is-error", guessing.status === "error")
+    this.statusEl.setText(guessing.status === "running" ? t("speakers.asking") : guessing.status === "error" ? t("speakers.failed", guessing.message) : "")
   }
 
   /** Proposals whose field is still empty. */
@@ -113,6 +140,7 @@ export class SpeakersModal extends Modal {
   }
 
   private render(): void {
+    this.stopAudio()
     this.listEl.empty()
     this.inputs.clear()
     const voices = this.session.voices
@@ -225,12 +253,13 @@ export class SpeakersModal extends Modal {
     if (problem) return this.statusEl.setText(t("notice.configureFirst", problem))
     this.askButton.disabled = true
     this.statusEl.setText(t("speakers.asking"))
+    const before = this.session.openGuesses.length
     try {
       if (!(await this.options.guess())) {
         this.statusEl.setText("")
         return
       }
-      this.statusEl.setText(this.session.openGuesses.length ? "" : t("speakers.noneFound"))
+      this.statusEl.setText(this.session.openGuesses.length > before ? "" : t("speakers.noneFound"))
     } catch (error) {
       this.statusEl.addClass("is-error")
       this.statusEl.setText(t("speakers.failed", (error as Error).message))
@@ -246,6 +275,7 @@ export class SpeakersModal extends Modal {
   }
 
   override onClose(): void {
+    if (this.listener) this.session.offref(this.listener)
     this.stopAudio()
     this.contentEl.empty()
   }

@@ -93,39 +93,32 @@ const tickKey = (text: string) =>
     .replace(/==|\*\*/g, "")
     .trim()
 
-/** A to-do's text with everyone in it made the same, so it is known again after a speaker was named or renamed. */
-function anonymous(key: string, names: readonly string[]): string {
-  const people = names.length ? `|${names.map(escape).sort((a, b) => b.length - a.length).join("|")}` : ""
-  return key.replace(new RegExp(`(?:说话人|[Ss]peaker)\\s?[A-Za-z0-9]{1,8}(?![A-Za-z0-9])${people}`, "g"), "\0").replace(/\0 (?=[\u3400-\u9fff])/g, "\0")
+/** How each to-do reads once the speakers' names changed: `before` and `after` are the same summaries worded with the old and the new names. */
+export function rewordedTodos(before: string, after: string): Map<string, string[]> {
+  const keys = (body: string) => [...body.matchAll(/^- \[ \] (.*)$/gm)].map((m) => tickKey(m[1]))
+  const now = keys(after)
+  const reworded = new Map<string, string[]>()
+  keys(before).forEach((key, i) => now[i] !== undefined && reworded.set(key, [...(reworded.get(key) ?? []), now[i]]))
+  return reworded
 }
 
-/**
- * To-dos ticked in the note stay ticked when the region is rewritten, in whatever language either version was written. `names` are the
- * names speakers have or had: a ticked to-do whose text is gone is looked for with the people left out, and taken when only one fits.
- */
-function keepTicks(previous: string, next: string, names: readonly string[]): string {
-  const ticked = new Set<string>()
-  for (const m of previous.matchAll(/^- \[[xX]\] (.*)$/gm)) ticked.add(tickKey(m[1]))
+/** To-dos ticked in the note stay ticked when the region is rewritten, in whatever language either version was written. */
+function keepTicks(previous: string, next: string, reworded?: Map<string, string[]>): string {
+  const ticked = new Set([...previous.matchAll(/^- \[[xX]\] (.*)$/gm)].map((m) => tickKey(m[1])).flatMap((key) => reworded?.get(key) ?? [key]))
   if (ticked.size === 0) return next
-  const open = [...next.matchAll(/^- \[ \] (.*)$/gm)].map((m) => tickKey(m[1]))
-  for (const key of [...ticked]) {
-    if (names.length === 0 || open.includes(key)) continue
-    const same = [...new Set(open)].filter((k) => anonymous(k, names) === anonymous(key, names))
-    if (same.length === 1) ticked.add(same[0])
-  }
   return next.replace(/^- \[ \] (.*)$/gm, (line, text: string) => (ticked.has(tickKey(text)) ? `- [x] ${text}` : line))
 }
 
 /**
  * The edit that brings the note's summary region up to date: rewritten in place when present,
  * otherwise inserted right after the meeting's block. Undefined when nothing needs to change,
- * when there is nothing to write yet, or when the block is no longer in the note.
+ * when there is nothing to write yet, or when the block is no longer in the note. `reworded` says how to-dos read since names changed.
  */
-export function placeSummary(content: string, id: string, body: string, names: readonly string[] = []): TextEdit | undefined {
+export function placeSummary(content: string, id: string, body: string, reworded?: Map<string, string[]>): TextEdit | undefined {
   const existing = regionPattern(id).exec(content)
   if (existing) {
     if (!body.trim()) return undefined
-    const text = keepTicks(existing[0], summaryRegion(id, body), names)
+    const text = keepTicks(existing[0], summaryRegion(id, body), reworded)
     return text === existing[0] ? undefined : { from: existing.index, to: existing.index + existing[0].length, text }
   }
   if (!body.trim()) return undefined

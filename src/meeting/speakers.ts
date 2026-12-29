@@ -28,4 +28,13 @@ export function labelledText(u: Pick<Utterance, "text" | "speaker">, lang: Lang)
   return u.speaker ? tr(lang, "speaker.line", speakerName(lang, u.speaker), u.text) : u.text
 }
 
+/** What makes the number in front of it an amount or a date: "3 个", "2 月", "3 天内". "分别", "成为", "批评" and "周五" do not. */
+const UNIT = "[个位月天日年季号倍万亿千百十元块名家条项款轮期吨米台件页章种类级层笔股张场套份部只次点%％]|分(?!别|头|工)|成(?!为|立|交)|批(?!评|准)|周(?![一二三四五六日天末])|小时|秒"
+/** Further numbers behind one label: "说话人 1、2", "Speakers 1 and 2". In "说话人 1 和 3 个客户" the 3 is none. */
+const MORE = `(?:\\s?(?:[、和与/]|,|and|&)\\s?\\d{1,2}(?![\\d%]|[.,]\\d|\\s?(?:${UNIT})))*`
+
+/** Labels in text a model wrote, for the ids `id` matches: the first id is group 1, any further ones with their separators group 2. */
+export const labelPattern = (id: string): RegExp =>
+  new RegExp(`(?:说话人|(?<![A-Za-z]|\\b(?:smart|keynote|guest|bluetooth)\\s)[Ss]peakers?)\\s?(${id})(?![A-Za-z0-9]|[.,]\\d)(${MORE})`, "g")
+
 export const hasSpeakers = (utterances: Pick<Utterance, "speaker">[]): boolean => utterances.some((u) => u.speaker)

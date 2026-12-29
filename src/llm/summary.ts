@@ -1,5 +1,5 @@
 import { tr, uiLang, type Lang } from "../i18n/index.ts"
-import { hasSpeakers, labelledText, speakerName } from "../meeting/speakers.ts"
+import { hasSpeakers, labelledText, labelPattern, speakerName } from "../meeting/speakers.ts"
 import { formatClock, parseClock, type MeetingMeta, type SummaryContent, type SummaryParagraph, type SummaryPoint, type SummaryRecord, type Utterance } from "../meeting/types.ts"
 import type { ChatMessage } from "./client.ts"
 
@@ -177,7 +177,7 @@ const FIGURE = /(?:(?<![\d.])[$€£¥￥]\s?)?(?<![A-Za-z\d.])\d+(?:[.,:]\d+)*(
 const numbersIn = (text: string) => (text.match(NUMBER) ?? []).map((n) => n.replace(/,/g, ""))
 
 /** A speaker label in a model's text. Its number says who spoke; it is not a figure, and the transcript's text never contains it. */
-const SPEAKER_LABEL = /(?:说话人|[Ss]peaker)\s?\d+/g
+const SPEAKER_LABEL = labelPattern("(?!\\d+\\s?[万亿千百%％])\\d{1,2}")
 
 /** Numbers in the text that do not appear as whole numbers in the source, ignoring spaces and thousands separators. */
 export function unverifiedNumbers(text: string, source: string): string[] {

@@ -18,7 +18,7 @@ import { MIN_VOICE_LINES, acceptGuesses, buildGuessMessages, guessBudget, parseG
 import { buildOverviewMessages, buildSummaryMessages, capOverview, hasUnverified, isEmptySummary, overviewMarkdown, overviewProblems, overviewRetryMessage, parseSummary, summaryMarkdown, type LineAnchor } from "../llm/summary.ts"
 import type { MeetingLiveSettings } from "../settings.ts"
 import { dueCutoff, uncovered } from "./schedule.ts"
-import { placeCardHeading, placeSummary } from "./noteSummary.ts"
+import { placeCardHeading, placeSummary, rewordedTodos } from "./noteSummary.ts"
 import { noteLang } from "./labels.ts"
 import { nameAt, nameContent, namedText, namesWithin, stretchOf, stretchStarts, voicesOf, withLegend, withNames, type Voice } from "./speakerNames.ts"
 import { meetingFile, movedPath, noteName, transcriptFileName, type MeetingStore } from "./store.ts"
@@ -125,13 +125,15 @@ export class MeetingSession extends Events {
   /** The note's pairs the transcript was last corrected with, so an edit that leaves them as they were rewrites nothing. */
   private appliedPairs = ""
   /** Names speakers had before they were renamed, for finding ticked to-dos worded with them. */
-  private readonly formerNames = new Set<string>()
+  /** The names the note is worded with, as far as this session knows. */
+  private publishedNames: SpeakerName[] | undefined
 
   constructor(env: SessionEnv, folder: string, meta: MeetingMeta, transcript: string) {
     super()
     this.env = env
     this.folder = folder
     this.meta = meta
+    this.publishedNames = meta.speakers
     this.utterances = parseTranscript(transcript)
   }
 
@@ -656,17 +658,16 @@ export class MeetingSession extends Events {
    * the transcript file that says who S1, S2, … are. The stored text keeps its labels, so a wrong name is put right the same way.
    */
   async nameSpeakers(changes: SpeakerName[]): Promise<void> {
-    for (const { name } of this.meta.speakers ?? []) this.formerNames.add(name)
     this.meta.speakers = withNames(this.meta.speakers, changes)
     this.meta.speakerGuesses = this.openGuesses.length ? this.openGuesses : undefined
     this.trigger("speakers")
     this.emitChange()
     await this.saveNow()
-    await this.publishSummary()
-    await this.writeLegend()
+    const written = [await this.publishSummary(), await this.writeLegend()]
+    if (written.includes(false)) throw new Error(this.error)
   }
 
-  private writeLegend(): Promise<unknown> {
+  private writeLegend(): Promise<boolean> {
     return this.writeIo(async () => {
       const current = await this.env.store.readTranscript(this.transcriptPath)
       const next = withLegend(current, this.meta.speakers, this.noteLang)
@@ -704,7 +705,8 @@ export class MeetingSession extends Events {
         if (!raw) throw new Error(t("speakers.unreadable"))
         found.push(...acceptGuesses(raw, said, voices, known))
       }
-      this.meta.speakerGuesses = found.length ? found : undefined
+      const kept = this.openGuesses.filter((g) => !found.some((f) => f.id === g.id && f.from === g.from))
+      this.meta.speakerGuesses = kept.length + found.length ? [...kept, ...found] : undefined
       this.guessing = { status: "idle" }
       await this.saveNow()
     } catch (error) {
@@ -945,13 +947,13 @@ export class MeetingSession extends Events {
    * and the block each transcript line links back to: the point citing it, else its stage.
    * To-dos and open questions are listed once, under the overview; a stage the overview does not cover yet lists its own.
    */
-  noteSummary(): { markdown: string; anchors: Map<number, string> } {
+  noteSummary(speakers = this.meta.speakers): { markdown: string; anchors: Map<number, string> } {
     const anchors = new Map<number, string>()
     const done = this.meta.summaries.filter((s) => s.status === "done")
     if (done.length === 0) return { markdown: "", anchors }
     const lang = this.noteLang
     const link = (ms: number) => this.summaryLink(ms)
-    const overview = this.meta.overview?.content && nameContent(this.meta.overview.content, namesWithin(this.meta, this.utterances))
+    const overview = this.meta.overview?.content && nameContent(this.meta.overview.content, namesWithin({ ...this.meta, speakers }, this.utterances))
     const covered = new Set(overview ? this.meta.overview?.stages : [])
     const cited = new Set<number>()
     const anchorFor = (stage?: string): LineAnchor => (point, first) => {
@@ -968,7 +970,7 @@ export class MeetingSession extends Events {
     const stages = done.map((s) => {
       const stage = `${this.id}-s${s.index}`
       for (const ms of s.utterances) if (!anchors.has(ms)) anchors.set(ms, stage)
-      return summaryMarkdown(this.named(s), link, "###", anchorFor(stage), lang, !covered.has(s.index))
+      return summaryMarkdown(this.named(s, speakers), link, "###", anchorFor(stage), lang, !covered.has(s.index))
     })
     const index = overview ? overviewMarkdown(overview, link, "####", lang, anchorFor()) : ""
     const unverified = hasUnverified(overview) || done.some((s) => hasUnverified(s.content))
@@ -978,18 +980,21 @@ export class MeetingSession extends Events {
   }
 
   /** The stage worded with the names of who spoke in it. */
-  private named(s: SummaryRecord): SummaryRecord {
-    return s.content ? { ...s, content: nameContent(s.content, namesWithin(this.meta, this.utterances, s.startMs, s.endMs)) } : s
+  private named(s: SummaryRecord, speakers = this.meta.speakers): SummaryRecord {
+    return s.content ? { ...s, content: nameContent(s.content, namesWithin({ ...this.meta, speakers }, this.utterances, s.startMs, s.endMs)) } : s
   }
 
   /** Writes the summaries into the meeting's note, right below its block, and links each transcript time back to them. */
-  publishSummary(): Promise<unknown> {
+  publishSummary(): Promise<boolean> {
     const { markdown, anchors } = this.noteSummary()
     const note = this.noteLink
-    const people = [...new Set([...(this.meta.speakers ?? []).map((s) => s.name), ...this.formerNames])]
+    const speakers = this.meta.speakers
     return this.writeIo(async () => {
+      // Ticks are carried from the wording the note holds to the new one, to-do by to-do: two people may have the same task.
+      const reworded = this.publishedNames === speakers ? undefined : rewordedTodos(this.noteSummary(this.publishedNames ?? []).markdown, this.noteSummary(speakers ?? []).markdown)
       await this.env.store.editNote(this.meta.notePath, (content) => placeCardHeading(content, this.id, tr(this.noteLang, "note.cardHeading")))
-      await this.env.store.editNote(this.meta.notePath, (content) => placeSummary(content, this.id, markdown, people))
+      await this.env.store.editNote(this.meta.notePath, (content) => placeSummary(content, this.id, markdown, reworded))
+      this.publishedNames = speakers
       const path = this.transcriptPath
       const current = await this.env.store.readTranscript(path)
       const linked = linkTranscript(current, (ms) => {
@@ -1102,21 +1107,25 @@ export class MeetingSession extends Events {
     })
   }
 
-  private writeIo(task: () => Promise<void>): Promise<unknown> {
+  /** Whether it was written; a failure is shown by the card. */
+  private writeIo(task: () => Promise<void>): Promise<boolean> {
     this.saveState = "saving"
-    this.io = this.io
+    const done = this.io
       .then(task)
       .then(() => {
         this.saveState = "saved"
         this.savedAt = Date.now()
+        return true
       })
       .catch((error: Error) => {
         this.saveState = "error"
         this.error = t("session.saveFailed", error.message)
         console.error("[meeting-live]", error)
         this.emitChange()
+        return false
       })
-    return this.io
+    this.io = done
+    return done
   }
 
   private markDirty(): void {
