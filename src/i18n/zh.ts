@@ -318,7 +318,12 @@ export const zh = {
   "status.recording": "录音中",
   "status.paused": "已暂停",
   "status.stopping": "收尾中",
-  "status.openNote": "点击打开会议所在笔记",
+  "status.openNote": "打开会议笔记",
+  "status.pause": "暂停录音",
+  "status.resume": "继续录音",
+  "status.stop": "结束会议",
+  "status.stillRecording": (title: string) => `「${title}」还在录音。暂停或结束，用右下角状态栏里的按钮就行。`,
+  "status.ended": (title: string, clock: string) => `「${title}」已结束，录音 ${clock}。`,
 
   // ---- meeting card
   "card.status.idle": "未开始",

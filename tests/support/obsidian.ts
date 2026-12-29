@@ -169,3 +169,4 @@ const element = (): Record<string, unknown> => ({ createDiv: element, createEl: 
 export const requestUrl = (): never => {
   throw new Error("requestUrl is not available in tests")
 }
+export const setIcon = () => undefined

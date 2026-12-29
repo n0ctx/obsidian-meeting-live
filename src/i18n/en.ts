@@ -318,7 +318,12 @@ export const en: Dictionary = {
   "status.recording": "Recording",
   "status.paused": "Paused",
   "status.stopping": "Finishing",
-  "status.openNote": "Click to open the meeting's note",
+  "status.openNote": "Open the meeting's note",
+  "status.pause": "Pause recording",
+  "status.resume": "Resume recording",
+  "status.stop": "End meeting",
+  "status.stillRecording": (title) => `"${title}" is still recording. Pause or end it with the buttons in the status bar, bottom right.`,
+  "status.ended": (title, clock) => `"${title}" has ended, ${clock} recorded.`,
 
   // ---- meeting card
   "card.status.idle": "Not started",

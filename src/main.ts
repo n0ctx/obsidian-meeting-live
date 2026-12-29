@@ -1,4 +1,4 @@
-import { MarkdownView, Notice, Plugin, TFile, normalizePath, requestUrl, type Editor } from "obsidian"
+import { MarkdownView, Notice, Plugin, TFile, debounce, normalizePath, requestUrl, type Editor } from "obsidian"
 import { inBackground } from "./background.ts"
 import { contextConsented, ensureConsentFor, ensureContextConsent, needsConsent, withLlmConsent, type Destination } from "./consent.ts"
 import { t, tr } from "./i18n/index.ts"
@@ -13,7 +13,7 @@ import type { MeetingSession } from "./meeting/session.ts"
 import { noteLang, transcriptFolder } from "./meeting/labels.ts"
 import { cardHeadingBefore, withCardHeadings } from "./meeting/noteSummary.ts"
 import { MeetingStore } from "./meeting/store.ts"
-import { formatClock, type Utterance } from "./meeting/types.ts"
+import type { Utterance } from "./meeting/types.ts"
 import { DEFAULT_SETTINGS, llmConfig, loadSettings, storedSettings, type MeetingLiveSettings } from "./settings.ts"
 import { MeetingLiveSettingTab } from "./settingsTab.ts"
 import { JobBar } from "./ui/jobBar.ts"
@@ -23,6 +23,7 @@ import { JOB_LANGUAGE, parseJobBlock, removeJobBlock } from "./asr/jobBlock.ts"
 import type { FileAsrGet, FileAsrPost } from "./asr/fileAsr.ts"
 import { MeetingCard, parseBlockId, type CardHost } from "./ui/card.ts"
 import { ConsentModal, MinutesModal } from "./ui/modals.ts"
+import { RecordingBar } from "./ui/recordingBar.ts"
 import { SpeakersModal } from "./ui/speakersModal.ts"
 import { summaryMarkers } from "./ui/summaryMarkers.ts"
 import { markSummarySection } from "./ui/summaryPanel.ts"
@@ -35,7 +36,6 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
   private legacySettings: Record<string, unknown> = {}
   manager!: MeetingManager
   private jobs!: TranscribeJobs
-  private statusEl!: HTMLElement
   private settingTab!: MeetingLiveSettingTab
   /** Speech-context destinations the user declined since the plugin loaded, so a resumed meeting does not ask again. */
   private readonly declinedContext = new Set<string>()
@@ -100,15 +100,18 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
     this.addSettingTab(this.settingTab)
     this.registerCommands()
 
-    this.statusEl = this.addStatusBarItem()
-    this.statusEl.addClass("ml-statusbar", "mod-clickable")
-    this.statusEl.addEventListener("click", () => {
-      const active = this.manager.active
-      if (active) void this.app.workspace.openLinkText(active.meta.notePath, "", false)
+    const bar = new RecordingBar(this.app, this.addStatusBarItem(), {
+      active: () => this.manager.active,
+      resume: async (session) => (await this.ensureConsent()) && session.start(),
     })
-    this.registerEvent(this.manager.on("active", () => this.updateStatusBar()))
-    this.registerInterval(window.setInterval(() => this.updateStatusBar(), 1000))
-    this.updateStatusBar()
+    this.registerEvent(this.manager.on("active", () => bar.render()))
+    this.registerEvent(this.manager.on("session-change", () => bar.render()))
+    this.registerInterval(window.setInterval(() => bar.render(), 1000))
+    // Switching notes empties a tab for a moment, so what is on screen is looked at once that is over.
+    const checkSight = debounce(() => bar.checkSight(), 300, true)
+    this.registerEvent(this.app.workspace.on("layout-change", checkSight))
+    this.registerEvent(this.app.workspace.on("file-open", checkSight))
+    this.registerEvent(this.manager.on("active", checkSight))
 
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => inBackground(this.manager.handleRename(oldPath, file.path))))
     this.registerEvent(this.app.vault.on("modify", (file) => void this.endDetachedMeeting(file.path)))
@@ -365,18 +368,5 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
     } catch (error) {
       new Notice(t("notice.endFailed", (error as Error).message))
     }
-  }
-
-  private updateStatusBar(): void {
-    const active = this.manager.active
-    this.statusEl.toggleClass("is-active", !!active)
-    if (!active) {
-      this.statusEl.empty()
-      return
-    }
-    this.statusEl.dataset.status = active.status
-    const label = active.status === "recording" ? t("status.recording") : active.status === "paused" ? t("status.paused") : t("status.stopping")
-    this.statusEl.setText(`${label} ${formatClock(active.durationMs)} · ${active.meta.title}`)
-    this.statusEl.setAttr("aria-label", t("status.openNote"))
   }
 }
