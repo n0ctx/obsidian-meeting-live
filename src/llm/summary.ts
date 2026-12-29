@@ -1,7 +1,7 @@
 import { tr, uiLang, type Lang } from "../i18n/index.ts"
 import { hasSpeakers, labelledText, labelPattern, speakerName } from "../meeting/speakers.ts"
 import { formatClock, parseClock, type MeetingMeta, type SummaryContent, type SummaryParagraph, type SummaryPoint, type SummaryRecord, type Utterance } from "../meeting/types.ts"
-import { topicPieces, type BoardTopic, type ProposedTopic } from "../meeting/topics.ts"
+import { sameTopic, shownPoints, topicPieces, type BoardTopic, type ProposedTopic } from "../meeting/topics.ts"
 import type { ChatMessage } from "./client.ts"
 import { spokenNumbers } from "./spokenNumbers.ts"
 
@@ -108,7 +108,7 @@ export function buildSummaryMessages(title: string, focus: string, window: { sta
     `Meeting: ${title}`,
     "",
     "Board so far (context only), one line per topic with its conclusion:",
-    board.length ? board.map((entry) => `${entry.topic} (${entry.points.length} points): ${entry.conclusion.text}`).join("\n") : "(none)",
+    board.length ? board.map((entry) => `${entry.topic} (${shownPoints(entry).length} points): ${entry.conclusion.text}`).join("\n") : "(none)",
     "",
     "Previous stage (context only):",
     last ? stageDigest(last) : "(none)",
@@ -233,13 +233,17 @@ function extractJson(text: string): unknown {
   return JSON.parse(stripped.slice(start, end + 1))
 }
 
-const str = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "")
+const str = (v: unknown): string => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : Array.isArray(v) ? v.map(str).filter(Boolean).join("；") : "")
+
+/** The entries of a list a model may have written as a single entry. */
+const listed = (v: unknown) => records(Array.isArray(v) ? v : v ? [v] : [])
 
 const records = (v: unknown) => (Array.isArray(v) ? (v as unknown[]) : []).map((x) => (x && typeof x === "object" ? x : { text: x }) as Record<string, unknown>)
 
 /**
- * Parses a stage's report; citations snap to the given utterances and numbers are checked against them. A conclusion also takes up
- * what earlier stages found, so its numbers may come from the board; those that were in doubt there stay in doubt.
+ * Parses a stage's report; citations snap to the given utterances and numbers are checked against them. An entry also takes up what
+ * its topic had before, so its numbers may come from there; those that were in doubt there stay in doubt. A reply with content that
+ * cannot be read as topics is undefined, so that it is kept as it came.
  */
 export function parseSummary(text: string, utterances: Utterance[], board: BoardTopic[] = []): SummaryContent | undefined {
   let data: Record<string, unknown>
@@ -248,21 +252,26 @@ export function parseSummary(text: string, utterances: Utterance[], board: Board
   } catch {
     return undefined
   }
-  const known = board.flatMap((entry) => [entry.conclusion, ...entry.points.map((p) => p.point)]).filter((p) => p.unverified.length === 0)
-  const source = [...utterances.map((u) => u.text), ...known.map((p) => p.text)].join("\n")
-  const point = (record: Record<string, unknown>): SummaryPoint => {
-    // Entries of a list, not sentences of a text: some come with a full stop, some without. The time belongs in "t".
-    const body = str(record.text).replace(/\s*[[(（【]\d{2}:\d{2}:\d{2}[\])）】]/g, "").replace(/。$/, "")
-    return { text: body, t: snapTime(record.t, utterances), unverified: unverifiedNumbers(body, source) }
-  }
   // Some models answer with the key of the layout they know best.
-  const paragraphs = records(data.topics ?? data.paragraphs).flatMap((r): SummaryParagraph[] => {
-    const points = records(r.points).map(point).filter((p) => p.text)
+  const reported = data.topics ?? data.paragraphs
+  if (reported === undefined || reported === null) return undefined
+  const said = utterances.map((u) => u.text).join("\n")
+  const paragraphs = listed(reported).flatMap((r): SummaryParagraph[] => {
+    const topic = str(r.topic)
+    const before = board.filter((entry) => sameTopic(entry.topic, topic)).flatMap((entry) => [entry.conclusion, ...entry.points.map((p) => p.point)])
+    const source = [said, ...before.filter((p) => p.unverified.length === 0).map((p) => p.text)].join("\n")
+    const point = (record: Record<string, unknown>): SummaryPoint => {
+      // Entries of a list, not sentences of a text: some come with a full stop, some without. The time belongs in "t".
+      const body = str(record.text).replace(/\s*[[(（【]\d{2}:\d{2}:\d{2}[\])）】]/g, "").replace(/。$/, "")
+      return { text: body, t: snapTime(record.t, utterances), unverified: unverifiedNumbers(body, source) }
+    }
+    const points = listed(r.points).map(point).filter((p) => p.text)
     const head = point(r)
     if (!head.text && points.length === 0) return []
     // Without a conclusion the first point has to stand for it.
-    return [{ topic: str(r.topic), ...(head.text ? head : points.shift()!), points }]
+    return [{ topic, ...(head.text ? head : points.shift()!), points }]
   })
+  if (paragraphs.length === 0 && listed(reported).length > 0) return undefined
   return { title: str(data.title), layout: "topics", paragraphs, todos: [], open: [] }
 }
 
@@ -410,12 +419,17 @@ export interface FreshStage {
 export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, anchor: (point: SummaryPoint) => string | undefined, fresh?: FreshStage): string {
   const name = (entry: BoardTopic) => entry.topic || tr(lang, "note.otherTopic")
   const line = (point: SummaryPoint) => anchored(`- ${pointMarkdown(point, link)}`, anchor(point))
-  // The points carry the times; a topic that is a single statement carries its own.
-  const conclusion = (entry: BoardTopic) => (entry.points.length ? pointText(entry.conclusion) : anchored(pointMarkdown(entry.conclusion, link), anchor(entry.conclusion)))
+  const shown = new Map(board.map((entry) => [entry, shownPoints(entry)] as const))
   const isNew = (entry: BoardTopic, piece: BoardTopic["points"][number]) => !!fresh && entry.last === fresh.index && piece.stage === fresh.index
+  // The points carry the times; the conclusion gives its own when no point of its stage, or none at all, stands under it.
+  const conclusion = (entry: BoardTopic) => {
+    const points = shown.get(entry)!
+    const alone = fresh && entry.last === fresh.index ? !points.some((p) => isNew(entry, p)) : points.length === 0
+    return alone ? anchored(pointMarkdown(entry.conclusion, link), anchor(entry.conclusion)) : pointText(entry.conclusion)
+  }
   const indexed = !!fresh || board.length > 2
   const indexLines = (entries: BoardTopic[]) =>
-    entries.flatMap((entry) => [`- **${name(entry)}**${tr(lang, "note.topicSep")}${conclusion(entry)}`, ...entry.points.filter((p) => isNew(entry, p)).map((p) => `    ${line(p.point)}`)])
+    entries.flatMap((entry) => [`- **${name(entry)}**${tr(lang, "note.topicSep")}${conclusion(entry)}`, ...shown.get(entry)!.filter((p) => isNew(entry, p)).map((p) => `    ${line(p.point)}`)])
   const out: string[] = []
   const updated = board.filter((entry) => fresh && entry.last === fresh.index)
   if (updated.length) {
@@ -424,7 +438,7 @@ export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, a
     if (others.length) out.push(`#### ${tr(lang, "note.otherTopics")}`, ...indexLines(others), "")
   } else if (indexed) out.push(...indexLines(board), "")
   for (const entry of board) {
-    const points = entry.points.filter((p) => !isNew(entry, p))
+    const points = shown.get(entry)!.filter((p) => !isNew(entry, p))
     if (indexed && points.length === 0) continue
     out.push(`### ${name(entry)}`, "", ...(fresh ? [] : [conclusion(entry), ""]), ...points.map((p) => line(p.point)), ...(points.length ? [""] : []))
   }

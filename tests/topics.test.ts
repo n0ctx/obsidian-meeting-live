@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { spokenNumbers } from "../src/llm/spokenNumbers.ts"
 import { unverifiedNumbers } from "../src/llm/summary.ts"
-import { acceptArrangement, covered, topicBoard, topicPieces } from "../src/meeting/topics.ts"
+import { acceptArrangement, repeated, shownPoints, topicBoard, topicPieces } from "../src/meeting/topics.ts"
 import type { SummaryRecord, TopicArrangement } from "../src/meeting/types.ts"
 import { fakeSession, meetingMeta, stage } from "./support/labelFixtures.ts"
 
@@ -10,14 +10,14 @@ const p = (text: string, t?: number, unverified: string[] = []) => ({ text, t, u
 type Report = [topic: string, text: string, t: number, ...points: [string, number][]]
 const reports = (index: number, ...topics: Report[]): SummaryRecord =>
   stage(index, { utterances: topics.flatMap(([, , t, ...points]) => [t, ...points.map((x) => x[1])]), content: { title: "", layout: "topics", paragraphs: topics.map(([topic, text, t, ...points]) => ({ topic, ...p(text, t), points: points.map(([x, at]) => p(x, at)) })), todos: [], open: [] } })
-const texts = (board: ReturnType<typeof topicBoard>) => board.map((b) => [b.topic, b.conclusion.text, ...b.points.map((x) => x.point.text)])
+const texts = (board: ReturnType<typeof topicBoard>) => board.map((b) => [b.topic, b.conclusion.text, ...shownPoints(b).map((x) => x.point.text)])
 const trusted = (text: string, sources: string[]) => unverifiedNumbers(text, sources.join("\n")).length === 0
 
 test("figures said in words are found, in every form they are written in", () => {
   const cases: Record<string, string> = {
     五十人: "50", 零二星: "02 2", 一百二十天: "120", 两亿: "2", 三点二亿: "3.2", 百分之四十二: "42", 百分之百: "100", 三万五: "35000 3.5", 一千二: "1200", 一百零二: "102",
     一亿两千万: "1.2 12000", 一亿三千: "1.3", 三四十个: "30 40", 十五六个: "15 16", 五六个: "5 6", 二零二六年: "2026", 二六年: "2026", 一九年: "2019", 九九年: "1999", "28年": "2028", 八成: "80", 三成五: "35", 两年半: "2.5", 三点半: "3 30",
-    零点八三: "0.83", 三千五百万: "3500 0.35", "1亿2000万": "1.2", 一百二三十: "120 130", 一万零五十: "10050", 两三千万: "2000 3000", 三点二十: "3 20", 一半: "50", 幺三八: "138", "二十，二百七十伏": "20 270", 二四二六年: "2024 2026", "二二、二三年": "2022 2023", 一万五: "1 5 1.5", "1,200台三百": "300",
+    零点八三: "0.83", 三千五百万: "3500 0.35", "1亿2000万": "1.2", 一百二三十: "120 130", 一万零五十: "10050", 两三千万: "2000 3000", 三点二十: "3 20", 一半: "50", 幺三八: "138", "二十，二百七十伏": "20 270", 二四二六年: "2024 2026", "二二、二三年": "2022 2023", 一万五: "1 5 1.5", 俩亿: "2", 一米八: "1.8", 三块五: "3.5", 八成五: "85", 三成不到: "30", 二三年: "2023", "1,200台三百": "300",
   }
   for (const [said, wanted] of Object.entries(cases)) for (const n of wanted.split(" ")) assert.ok(spokenNumbers(said).has(n), `${n} from ${said}: ${[...spokenNumbers(said)]}`)
 })
@@ -30,6 +30,7 @@ test("figures that were not said stay in doubt", () => {
   assert.deepEqual(unverifiedNumbers("10 台", "十分好，几十个"), ["10"])
   assert.deepEqual(unverifiedNumbers("3.5 亿", "三万五千"), [])
   assert.deepEqual(unverifiedNumbers("2026 年", "用了二十六年"), ["2026"])
+  for (const [figure, said] of [["350 台", "一共三百\n五号到"], ["25000", "预算两万 五个人"], ["12 个", "一二线城市"], ["35 年", "三五年"], ["2035 年", "三五年"], ["78 人", "七八个人"], ["80%", "八成是不来了"], ["1.5", "一大半"], ["1.5", "一半"]]) assert.equal(unverifiedNumbers(figure, said).length, 1, `${figure} from ${said}`)
   assert.deepEqual(unverifiedNumbers("6.5 亿", "三万五千"), ["6.5"])
 })
 
@@ -40,18 +41,26 @@ test("stages that move a topic update its conclusion and add their points; what 
     reports(3, ["付 款", "首笔 30%，尾款在验收后付", 4000]),
   ])
   assert.deepEqual(texts(board), [
-    ["付款", "首笔 30%，尾款在验收后付", "首笔 25%，由甲方提出", "首笔提高到 30%", "尾款在验收后付"],
+    // "尾款在验收后付" is in the conclusion already, word for word.
+    ["付款", "首笔 30%，尾款在验收后付", "首笔 25%，由甲方提出", "首笔提高到 30%"],
     ["交付", "年底前交付", "分三批交付"],
   ])
   assert.deepEqual(board.map((b) => b.last), [3, 2])
 })
 
-test("a statement counts as said only with its numbers and its negation", () => {
-  assert.equal(covered("首笔付款比例是 30%", ["首笔付款比例是 30%，尾款在验收后付"]), true)
-  assert.equal(covered("首笔付款比例是 25%", ["首笔付款比例是 30%，尾款在验收后付"]), false)
-  const long = "对方不同意在年底之前把全部剩余款项一次付清并且要求重新讨论整个付款安排"
-  assert.equal(covered(long, [long.replace("不", "")]), false)
-  assert.equal(covered(long, [long]), true)
+test("only the same words are a repeat: a negation, a swapped figure, unit or party is something else", () => {
+  assert.equal(repeated("首笔 30%", ["首笔30%，尾款在验收后付"]), true)
+  assert.equal(repeated("Revenue is 3,000.", ["revenue is 3000; margin unclear"]), true)
+  for (const [a, b] of [
+    ["We will ship the hardware in March", "We will not ship the hardware in March"],
+    ["对方同意延期交付", "对方不同意延期交付"],
+    ["首期支付 70%，尾款支付 30%", "首期支付 30%，尾款支付 70%"],
+    ["注册资本 3 亿元人民币", "注册资本 3 万元人民币"],
+    ["乙公司向甲公司支付违约金", "甲公司向乙公司支付违约金"],
+    ["Срок поставки март", "Срок поставки май"],
+    ["납기는 3월", "납기는 5월"],
+    ["毛利率 4%", "毛利率 4.5%"],
+  ]) assert.deepEqual([repeated(a, [b]), repeated(b, [a])], [false, false], a)
 })
 
 const board = () =>
@@ -73,7 +82,7 @@ test("the model's grouping cannot lose, repeat or invent a point", () => {
     ["付款与验收", "首笔 30%，尾款在书面验收后付", "首笔原为 25%", "尾款在验收后付", "验收以书面为准"],
     ["上市", "计划明年申报"],
   ])
-  assert.ok(all.includes("1.0"), "the conclusion was offered as a point, and went once the new one said it")
+  assert.deepEqual(accepted.topics.flatMap((t) => [...t.points, ...(t.ref ? [t.ref] : [])]).sort(), all, "stored are all of them, also the one the new conclusion repeats")
   assert.equal(acceptArrangement([{ topic: "x", text: "y", points: ["7.7"] }], board(), trusted), undefined)
 })
 
@@ -141,5 +150,22 @@ test("a point noted again by a later stage is listed once; one that says more or
     reports(1, ["付款", "分三期", 1000, ["首笔不低于 30%", 1000], ["对方同意先解冻", 1100]]),
     reports(2, ["付款", "分三期付清", 2000, ["首笔不低于 30%", 2000], ["首笔不低于 35%", 2100], ["对方不同意先解冻", 2200]]),
   ])
-  assert.deepEqual(entry.points.map((x) => [x.point.text, x.point.t]), [["首笔不低于 30%", 1000], ["对方同意先解冻", 1100], ["首笔不低于 35%", 2100], ["对方不同意先解冻", 2200]])
+  assert.deepEqual(shownPoints(entry).map((x) => [x.point.text, x.point.t]), [["分三期", 1000], ["首笔不低于 30%", 1000], ["对方同意先解冻", 1100], ["首笔不低于 35%", 2100], ["对方不同意先解冻", 2200]])
+})
+
+test("arranging again after a resumed recording keeps what the first arrangement merged", () => {
+  const first = [reports(1, ["付款", "首笔 30%", 1000]), reports(2, ["验收", "验收以书面为准", 2000])]
+  const once = acceptArrangement([{ topic: "付款", text: "首笔 30%，验收以书面为准", points: ["1.0", "2.0"] }], topicBoard(first), trusted)!
+  const stages = [...first, reports(3, ["上市", "明年申报", 3000])]
+  const again = topicBoard(stages, { stages: [1, 2], ...once })
+  assert.deepEqual(texts(again), [["付款", "首笔 30%，验收以书面为准"], ["上市", "明年申报"]])
+  assert.equal(again[0].conclusion.t, 2000, "with its points in the conclusion, that has a time to link to")
+  const twice = acceptArrangement(again.map((b) => ({ topic: b.topic, text: b.conclusion.text, points: topicPieces(b).map((x) => x.ref) })), again, trusted)!
+  assert.deepEqual(texts(topicBoard(stages, { stages: [1, 2, 3], ...twice })), texts(again))
+})
+
+test("a conclusion that turns the points around leaves them standing", () => {
+  const stages = [reports(1, ["付款", "首笔款项支付给供应商", 1000]), reports(2, ["验收", "验收报告由双方签字", 2000])]
+  const wrong = acceptArrangement([{ topic: "付款", text: "首笔款项不再支付给供应商，验收报告由双方签字后作废", points: ["1.0", "2.0"] }], topicBoard(stages), trusted)!
+  assert.deepEqual(texts(topicBoard(stages, { stages: [1, 2], ...wrong }))[0].slice(2), ["首笔款项支付给供应商", "验收报告由双方签字"])
 })

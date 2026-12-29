@@ -16,6 +16,7 @@ export interface BoardTopic {
   conclusion: SummaryPoint
   /** The conclusion's own piece; none when it was written while arranging, from the points. */
   ref?: string
+  /** Every point made on it, repeats and replaced conclusions included; what is worth showing is `shownPoints`. */
   points: Piece[]
   /** The last stage that moved it. */
   last: number
@@ -24,25 +25,21 @@ export interface BoardTopic {
 export const isTopicStage = (s: SummaryRecord): boolean => s.status === "done" && s.content?.layout === "topics"
 
 const nameKey = (topic: string) => topic.toLowerCase().replace(/[\s\p{P}]/gu, "")
+export const sameTopic = (a: string, b: string): boolean => nameKey(a) === nameKey(b)
 
-const NEGATION = /[不没未无非否]|\b(?:not?|never|without)\b|n't/i
+/** A text as its clauses, whatever the spacing and the punctuation between them: "|首笔30%|尾款验收后付|". */
+const clauses = (text: string) =>
+  `|${text
+    .toLowerCase()
+    .replace(/(?<=\d),(?=\d{3})|\s/g, "")
+    .split(/[，。；！？,;!?]|\.(?!\d)/)
+    .filter(Boolean)
+    .join("|")}|`
 
-/** What a text says, as comparable bits: pairs of Han characters, words, numbers. */
-function bits(text: string): string[] {
-  const found: string[] = text.toLowerCase().match(/[a-z][a-z'-]*|\d+(?:[.,]\d+)*/g) ?? []
-  for (const run of text.match(/[\u3400-\u9fff]+/g) ?? []) {
-    if (run.length === 1) found.push(run)
-    for (let i = 0; i + 1 < run.length; i++) found.push(run.slice(i, i + 2))
-  }
-  return found
-}
-
-/** Whether `others` already say what `text` says: most of its words, and every number and negation in it. */
-export function covered(text: string, others: string[], share = 0.25): boolean {
-  const said = new Set(others.flatMap(bits))
-  const own = bits(text)
-  const missing = own.filter((b) => !said.has(b))
-  return missing.length <= own.length * share && !missing.some((b) => /\d/.test(b) || NEGATION.test(b))
+/** Whether one of `others` says the same word for word, alone or among other clauses. Anything looser takes a "not" or a swapped figure for a repeat. */
+export function repeated(text: string, others: string[]): boolean {
+  const own = clauses(text)
+  return others.some((other) => clauses(other).includes(own))
 }
 
 function byTime(points: Piece[]): Piece[] {
@@ -51,18 +48,6 @@ function byTime(points: Piece[]): Piece[] {
     .map((piece, i) => ({ piece, i, at: (last = piece.point.t ?? last) }))
     .sort((a, b) => a.at - b.at || a.i - b.i)
     .map((x) => x.piece)
-}
-
-/** A conclusion that has been replaced stays as a point of its topic, unless what is there says it already. */
-function keepReplaced(entry: BoardTopic, replaced: Piece | undefined): void {
-  if (replaced && !covered(replaced.point.text, [entry.conclusion.text, ...entry.points.map((p) => p.point.text)])) entry.points.push(replaced)
-}
-
-/** The points without those another point of the topic says too: a stage does not see the points before it and may note one again. */
-function distinct(points: Piece[]): Piece[] {
-  const kept = [...points]
-  for (let i = kept.length - 1; i >= 0; i--) if (kept.some((other, k) => k !== i && covered(kept[i].point.text, [other.point.text], 0.1))) kept.splice(i, 1)
-  return kept
 }
 
 function piecesOf(stages: SummaryRecord[]): Map<string, Piece> {
@@ -84,7 +69,7 @@ export function topicBoard(summaries: SummaryRecord[], arrangement?: TopicArrang
   for (const t of arrangement?.topics ?? []) {
     const points = t.points.map((ref) => pieces.get(ref)).filter((p) => p !== undefined)
     const own = t.ref ? pieces.get(t.ref) : undefined
-    board.push({ topic: t.topic, conclusion: { text: t.text, t: t.t, unverified: t.unverified }, ref: own?.ref, points, last: Math.max(0, ...[own, ...points].map((p) => p?.stage ?? 0)) })
+    board.push({ topic: t.topic, conclusion: { text: t.text, t: t.t ?? points.at(-1)?.point.t, unverified: t.unverified }, ref: own?.ref, points, last: Math.max(0, ...[own, ...points].map((p) => p?.stage ?? 0)) })
   }
   const arranged = new Set(arrangement?.stages)
   for (const s of stages) {
@@ -92,7 +77,7 @@ export function topicBoard(summaries: SummaryRecord[], arrangement?: TopicArrang
     s.content!.paragraphs.forEach((p: SummaryParagraph, i) => {
       const own = pieces.get(`${s.index}.${i}`)!
       const points = (p.points ?? []).map((_, k) => pieces.get(`${s.index}.${i}.${k}`)!)
-      const entry = board.find((b) => nameKey(b.topic) === nameKey(p.topic))
+      const entry = board.find((b) => sameTopic(b.topic, p.topic))
       if (!entry) {
         board.push({ topic: p.topic, conclusion: own.point, ref: own.ref, points, last: s.index })
         return
@@ -100,20 +85,26 @@ export function topicBoard(summaries: SummaryRecord[], arrangement?: TopicArrang
       const replaced = entry.ref ? pieces.get(entry.ref) : undefined
       entry.conclusion = own.point
       entry.ref = own.ref
-      entry.points.push(...points)
+      // A replaced conclusion is what was said at the time: it stays, as a point.
+      entry.points = [...(replaced ? [replaced] : []), ...entry.points, ...points]
       entry.last = s.index
-      keepReplaced(entry, replaced)
       entry.points = byTime(entry.points)
     })
   }
-  for (const entry of board) entry.points = distinct(entry.points)
   return board
 }
 
-/** Everything a topic holds, for the model to sort: its points, and its conclusion when the points do not say it. */
+/** The points to show under a topic's conclusion: those that neither it nor another point says word for word. */
+export function shownPoints(entry: BoardTopic): Piece[] {
+  const own = clauses(entry.conclusion.text)
+  const all = entry.points.map((piece) => ({ piece, text: clauses(piece.point.text) })).filter(({ text }) => !own.includes(text))
+  // Of two that say the same the first stays; one that says more stays whichever comes first.
+  return all.filter(({ text }, i) => !all.some((other, k) => k !== i && other.text.includes(text) && (other.text !== text || k < i))).map((x) => x.piece)
+}
+
+/** Everything a topic holds, for the model to sort: its points and, while it is a stage's own words, its conclusion. */
 export function topicPieces(entry: BoardTopic): Piece[] {
-  if (!entry.ref || covered(entry.conclusion.text, entry.points.map((p) => p.point.text))) return entry.points
-  return byTime([...entry.points, { ref: entry.ref, stage: entry.last, point: entry.conclusion }])
+  return entry.ref ? byTime([...entry.points, { ref: entry.ref, stage: entry.last, point: entry.conclusion }]) : entry.points
 }
 
 /** A topic as the model grouped it; `points` are refs, already translated from the short names the request used. */
@@ -125,7 +116,7 @@ export interface ProposedTopic {
 
 /**
  * The model's grouping made whole: a point named twice stays where it was first, one it left out goes where most points of its topic
- * went, a topic without points is dropped. A conclusion must take its figures from the points under it (`trusted`); otherwise the
+ * went, a topic without points is dropped. Every ref is stored, also of points that will not show. A conclusion must take its figures from the points under it (`trusted`); otherwise the
  * latest conclusion the stages gave stands.
  */
 export function acceptArrangement(proposed: ProposedTopic[], board: BoardTopic[], trusted: (text: string, sources: string[]) => boolean): Omit<TopicArrangement, "stages"> | undefined {
@@ -156,10 +147,7 @@ export function acceptArrangement(proposed: ProposedTopic[], board: BoardTopic[]
       const text = g.text && trusted(g.text, texts) ? g.text : latest.conclusion.text
       // A doubtful figure stays doubtful when the conclusion repeats it.
       const unverified = [...new Set([...from.flatMap((f) => f.piece.point.unverified), ...latest.conclusion.unverified])]
-      // A stage's conclusion sorted in as a point goes again once the new conclusion says it.
-      const isConclusion = (ref: string) => ref.split(".").length === 2
-      const points = byTime(from.map((f) => f.piece)).filter((p, _, all) => !isConclusion(p.ref) || !covered(p.point.text, [text, ...all.filter((o) => o !== p && !isConclusion(o.ref)).map((o) => o.point.text)]))
-      return { topic, text, unverified, points: points.map((p) => p.ref) }
+      return { topic, text, unverified, points: byTime(from.map((f) => f.piece)).map((p) => p.ref) }
     }),
   }
 }

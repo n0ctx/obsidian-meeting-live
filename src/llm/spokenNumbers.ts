@@ -1,10 +1,10 @@
 // A recognizer writes a figure the way it was said ("一百二十天"), a summary in digits ("120 天"). This reads the spoken ones,
 // so a figure is only flagged when the transcript has it in neither form.
 
-const DIGITS: Record<string, number> = { 零: 0, 〇: 0, 幺: 1, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+const DIGITS: Record<string, number> = { 零: 0, 〇: 0, 幺: 1, 一: 1, 二: 2, 两: 2, 俩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
 const UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000, 万: 1e4, 亿: 1e8 }
 
-const DIGIT = "[零〇幺一二两三四五六七八九]"
+const DIGIT = "[零〇幺一二两俩三四五六七八九]"
 /** A number as said: digits and units, digits written as figures among them, a decimal part, the unit after it. */
 const RUN = new RegExp(`(?<![几数])(?:\\d+(?:\\.\\d+)?|${DIGIT}|十)(?:\\d+(?:\\.\\d+)?|${DIGIT}|[十百千万亿])*(?:点${DIGIT}+(?![十百千])[万亿]*)?`, "g")
 const DECIMAL = new RegExp(`^(.*)点(${DIGIT}+)([万亿]*)$`)
@@ -12,6 +12,9 @@ const DECIMAL = new RegExp(`^(.*)点(${DIGIT}+)([万亿]*)$`)
 const YEAR_AFTER = new RegExp(`^(?:年|[、，,到至和~—-](?:${DIGIT}|\\d){2}年)`)
 /** Two digits side by side before a unit or after 十 are an estimate: 三四十 is 30 to 40, 十五六 is 15 to 16. */
 const ESTIMATE = new RegExp(`(${DIGIT})(${DIGIT})(?=[十百千万亿])|(?<=十)(${DIGIT})(${DIGIT})$`)
+
+/** 三四, 五六, 三五: two digits said side by side as a range. */
+const isEstimate = (digits: string) => digits.length === 2 && (Number(digits[1]) - Number(digits[0]) === 1 || digits === "35") && digits[0] !== "0"
 
 const plain = (value: number) => String(Number(value.toFixed(6)))
 const digitsOf = (run: string) => [...run].map((c) => DIGITS[c] ?? c).join("")
@@ -67,9 +70,9 @@ function addRun(run: string, after: string, found: Set<string>): void {
   }
   if (!/[十百千万亿]/.test(run)) {
     const digits = digitsOf(run)
-    found.add(digits)
-    if (!digits.includes(".")) found.add(plain(Number(digits)))
-    // 五六个 is five or six.
+    // 五六个 is five or six, not 56.
+    if (!isEstimate(digits)) found.add(digits)
+    if (!digits.includes(".") && !isEstimate(digits)) found.add(plain(Number(digits)))
     if (digits.length === 2) for (const d of digits) found.add(d)
     return
   }
@@ -96,7 +99,8 @@ function addScaled(value: number, found: Set<string>): void {
 export function spokenNumbers(text: string): Set<string> {
   const found = new Set<string>()
   const source = text
-    .replace(/\s|(?<=\d),(?=\d{3})/g, "")
+    // Only what belongs to one number is joined: "3 亿", "1,200". Elsewhere a space or a new line ends it.
+    .replace(/(?<=\d),(?=\d{3})|(?<=\d)[^\S\n]+(?=[十百千万亿成点年])/g, "")
     .replace(/百分之百/g, "%100")
     .replace(/[百千万]分之/g, "%")
     .replace(/十分(?![钟之])/g, "")
@@ -111,6 +115,7 @@ export function spokenNumbers(text: string): Set<string> {
     addRun(run, after, found)
     if (!run.includes("点")) addContext(run, /[十百千万亿]/.test(run) ? valueOf(run) : Number(digitsOf(run)), after, found)
   }
+  for (const m of source.matchAll(new RegExp(`(${DIGIT}+)[米块](${DIGIT})(?!${DIGIT}|[十百千万亿个])`, "g"))) found.add(`${Number(digitsOf(m[1]))}.${digitsOf(m[2])}`)
   if (/一半/.test(source)) found.add("50")
   if (source.includes("%100")) found.add("100")
   return found
@@ -122,12 +127,12 @@ function addContext(run: string, value: number, after: string, found: Set<string
   const year = (n: number) => found.add(String((n < 50 ? 2000 : 1900) + n))
   if (YEAR_AFTER.test(after) && !/[十百千万亿点.]/.test(run)) {
     const digits = digitsOf(run)
-    if (digits.length === 2) year(value)
+    if (digits.length === 2 && (!isEstimate(digits) || value < 30)) year(value)
     // 二四二六年: from 2024 to 2026.
     else if (digits.length === 4 && !/^(?:19|20)/.test(digits)) for (const part of [digits.slice(0, 2), digits.slice(2)]) year(Number(part))
   }
-  const share = /^成([一二三四五六七八九])?/.exec(after)
+  const share = /^成(?![是会要能得都没]|不(?!到))([一二三四五六七八九])?/.exec(after)
   if (share && value <= 10) found.add(plain(value * 10 + (share[1] ? DIGITS[share[1]] : 0)))
   if (/^点半/.test(after)) found.add("30")
-  else if (/^.?半/.test(after)) found.add(plain(value + 0.5))
+  else if (/^[个年天倍块米吨岁]半/.test(after)) found.add(plain(value + 0.5))
 }

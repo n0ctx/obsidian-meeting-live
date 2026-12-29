@@ -69,8 +69,8 @@ test("each stage moves its topics on one board, which the next stage sees; the m
   const link = (at: string) => `[[m/原始转写#${at}]]`
   assert.ok(live.includes([
     "#### 刚更新 · 05:00–10:00",
-    "- **收入**：收入 3.2 亿元，毛利率 42%",
-    `    - 毛利率 42% ${link("^t302000-305000|05:02")} ^m-1-t302000`,
+    // Its one new point is in the conclusion word for word, which then carries the time.
+    `- **收入**：收入 3.2 亿元，毛利率 42% ${link("^t302000-305000|05:02")} ^m-1-t302000`,
     "",
     "#### 其他主题",
     `- **人员**：团队 ==30== 人 ${link("^t1000-4000|00:01")} ^m-1-t1000`,
@@ -116,7 +116,7 @@ test("a failed arrangement leaves the board and says why; asking again arranges 
 
 test("a grouping with too many topics is asked to merge them once; what comes back is taken, and an unusable second reply leaves the first", async () => {
   const many = JSON.stringify({ topics: Array.from({ length: 13 }, (_, i) => ({ topic: `题${i}`, text: "x", points: [`p${i + 1}`] })) })
-  for (const [second, headings] of [['{"topics":[{"topic":"合并","text":"收入 3.2 亿元","points":["p1","p2","p3"]}]}', 1], ["抱歉", 3]] as const) {
+  for (const [second, headings] of [['{"topics":[{"topic":"合并","text":"收入 3.2 亿元","points":["p1","p2","p3","p4"]}]}', 1], ["抱歉", 4], ['{"topics":[{"topic":"合并","text":"x","points":[]}]}', 4]] as const) {
     let asked = 0
     const { session, prompts } = setup((messages) => (isArrange(messages) ? (asked++ ? second : many) : stageReply(messages)))
     session.meta.status = "ended"
@@ -125,4 +125,23 @@ test("a grouping with too many topics is asked to merge them once; what comes ba
     assert.match(prompts.at(-1)!.at(-1)!.content, /There are 13 topics; merge/)
     assert.equal(session.meta.arrangement?.topics.length, headings)
   }
+})
+
+test("a stage that comes up while the topics are arranged is summarized, and arranged after; nothing is arranged while recording", async () => {
+  const { session, prompts } = setup((messages) => {
+    if (!isArrange(messages)) return stageReply(messages)
+    const late = session.meta.summaries[1]
+    if (late.status === "failed") session.retrySummary(2)
+    return '{"topics":[{"topic":"全部","text":"","points":["p1"]}]}'
+  })
+  session.meta.summaries[1].status = "failed"
+  session.meta.status = "ended"
+  await session.runQueue()
+  assert.deepEqual(prompts.map(isArrange), [false, true, false, true])
+  assert.deepEqual([session.meta.summaries[1].status, session.meta.arrangement?.stages], ["done", [1, 2]])
+
+  session.meta.arrangement = undefined
+  session.meta.status = "recording"
+  await session.arrangeTopics()
+  assert.equal(prompts.length, 4)
 })

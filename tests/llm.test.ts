@@ -34,6 +34,13 @@ test("a stage's report is read by topic: citations snap, unverified numbers are 
   assert.equal(parseSummary('{"paragraphs":[{"topic":"收入","text":"3.2 亿"}]}', utterances)!.paragraphs[0].text, "3.2 亿")
   assert.deepEqual(parseSummary('{"title":"","topics":[]}', utterances)!.paragraphs, [])
   assert.equal(parseSummary("抱歉，我无法完成", utterances), undefined)
+  // Content in an odd shape is read, or left to be kept as it came; it never becomes an empty stage.
+  const odd = (topics: unknown) => parseSummary(JSON.stringify({ topics }), utterances)?.paragraphs.map((p) => [p.text, ...(p.points ?? []).map((x) => x.text)])
+  assert.deepEqual(odd([{ topic: "a", text: "总", points: "首笔；尾款" }]), [["总", "首笔；尾款"]])
+  assert.deepEqual(odd({ topic: "a", text: "总" }), [["总"]])
+  assert.deepEqual(odd([{ topic: "a", text: ["一", "二"] }]), [["一；二"]])
+  assert.equal(odd([{ name: "a", summary: "总" }]), undefined)
+  assert.equal(parseSummary('{"summary":"总"}', utterances), undefined)
 })
 
 const stage1: SummaryRecord = {
@@ -48,6 +55,8 @@ test("a conclusion may take up figures from the board, unless they were in doubt
   assert.deepEqual(next("收入定为 3.2 亿"), [])
   assert.deepEqual(next("毛利率定为 45%"), ["45"])
   assert.deepEqual(next("收入定为 3.5 亿"), ["3.5"])
+  const other = parseSummary('{"topics":[{"topic":"毛利","text":"毛利率 3.2%"}]}', utterances.slice(1), board)!
+  assert.deepEqual(other.paragraphs[0].unverified, ["3.2"], "another topic's figure proves nothing")
 })
 
 test("number verification ignores separators but not different or partial numbers", () => {

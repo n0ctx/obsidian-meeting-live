@@ -782,10 +782,11 @@ export class MeetingSession extends Events {
     this.queueRunning = true
     try {
       // Records wait as pending, not failed, while consent is missing: nothing is lost, and they run once the user agrees.
-      for (let record = this.nextPending(); record && this.llmConsented; record = this.nextPending()) {
-        await this.runSummary(record)
-      }
-      if (this.meta.status === "ended") await this.arrangeTopics()
+      do {
+        for (let record = this.nextPending(); record && this.llmConsented; record = this.nextPending()) await this.runSummary(record)
+        await this.arrangeTopics()
+        // A stage may have been cut or retried while the topics were arranged.
+      } while (this.nextPending() && this.llmConsented)
     } catch (error) {
       // Callers start the queue and do not wait for it; what a record's own handling missed is logged, not an unhandled rejection.
       console.error("[meeting-live]", error)
@@ -901,7 +902,7 @@ export class MeetingSession extends Events {
    * a conclusion with a figure its points do not have is not taken. On failure the board stays as it is, with the reason.
    */
   async arrangeTopics(): Promise<void> {
-    if (this.arranging || this.arrangeBacklog.length === 0) return
+    if (this.meta.status !== "ended" || this.meta.summaries.some((s) => s.status === "pending" || s.status === "running") || this.arranging || this.arrangeBacklog.length === 0) return
     const llm = this.llmFor("overview")
     if (llm.problem || !this.llmConsented) return
     this.arranging = true
@@ -918,7 +919,7 @@ export class MeetingSession extends Events {
         if (!first || first.length <= MAX_TOPICS) return first
         const again = await llm.complete([...messages, { role: "assistant", content: reply }, tooManyTopics(first.length)], { json: true }).catch(() => "")
         const second = parseArrangement(again, ids)
-        return second?.length ? second : first
+        return second?.some((topic) => topic.points.length > 0) ? second : first
       }
       const proposed = board.length === 1 && ids.size <= 8 ? board.map((b) => ({ topic: b.topic, text: b.conclusion.text, points: topicPieces(b).map((p) => p.ref) })) : await ask()
       const accepted = proposed && acceptArrangement(proposed, board, (text, sources) => unverifiedNumbers(text, sources.join("\n")).length === 0)

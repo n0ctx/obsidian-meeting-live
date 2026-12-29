@@ -534,11 +534,11 @@ export class MeetingCard extends MarkdownRenderChild {
         const last = failed[failed.length - 1]
         text = failed.length > 1 ? t("card.alert.summariesFailed", failed.length, last.error ?? t("common.unknownError")) : t("card.alert.summaryFailed", last.index, last.error ?? t("common.unknownError"))
         actions.push([t("common.retry"), () => this.withLlm(() => failed.forEach((s) => session.retrySummary(s.index)))])
-      } else if (arrangement?.error && !session.isLive && !session.arranging) {
+      } else if (arrangement?.error && session.meta.status === "ended" && !session.arranging) {
         tone = "warn"
         text = t("card.alert.arrangeFailed", arrangement.error)
         actions.push([t("common.retry"), () => this.withLlm(() => session.arrangeTopics())])
-      } else if (backlog > 0 && !session.isLive && !session.arranging && session.meta.summaries.every((s) => s.status === "done" || s.status === "failed")) {
+      } else if (backlog > 0 && session.meta.status === "ended" && !session.arranging && session.meta.summaries.every((s) => s.status === "done" || s.status === "failed")) {
         tone = "warn"
         text = t("card.alert.backlog", backlog)
         actions.push([t("card.alert.arrange"), () => this.withLlm(() => session.arrangeTopics())])
