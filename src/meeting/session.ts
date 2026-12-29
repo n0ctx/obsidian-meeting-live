@@ -1071,9 +1071,10 @@ export class MeetingSession extends Events {
 
   /** Stages in the layouts before 1.2, under the overview those versions kept. */
   private olderSummary(stages: SummaryRecord[], speakers: SpeakerName[] | undefined, link: (ms: number) => string, anchorFor: (s: SummaryRecord) => LineAnchor, pointAnchor: LineAnchor): string[] {
-    if (stages.length === 0) return []
     const lang = this.noteLang
     const stored = this.meta.overview?.content
+    // A meeting converted to topics can still have its original checklist and open questions.
+    if (!stages.length && (!stored || stored.paragraphs.length || !(stored.todos.length || stored.open.length))) return []
     const overview = stored && nameContent(recheckFigures(stored, () => this.utterances.map((u) => u.text).join("\n")), namesWithin({ ...this.meta, speakers }, this.utterances))
     const covered = new Set(overview ? this.meta.overview?.stages : [])
     // The stages claim their lines first, the overview's to-dos and questions take what is left, whichever comes first in the note.

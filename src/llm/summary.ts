@@ -51,9 +51,9 @@ const ARRANGE_CONTRACT = `A meeting is over. Its points were noted down by topic
 
 - Group the points by matter. Merge topics about the same or closely related matters; examples and cases go under the matter they illustrate. At most ${MAX_TOPICS} topics, however long the meeting: usually five to ten.
 - Order topics by how much they matter to the outcome of the meeting, not by when they came up; keep related ones next to each other. Side matters go last.
-- Give every topic a name of two to eight words (at most 12 Chinese characters) that lets a reader find the matter, without what the whole meeting is about.
-- "text" is the topic's conclusion and stands as its heading: one short sentence of at most 28 Chinese characters or 18 words saying where the matter stood at the end of the meeting. Someone who reads the headings alone should know what came of the meeting, so it names the matter itself: not "Raised to 30%", but "First payment is raised to 30%". Later points override earlier ones. State the answer, amount, decision or status, with the condition that limits it; do not describe the conversation.
-- "brief" is what a reader reads instead of the points: two or three plain sentences, together at most 90 Chinese characters or 55 words. Say how the points hang together: what follows from what, what stands against what, what it depends on. Go on from the heading without repeating it. It is not a list of the points in prose: name the one or two figures or examples that carry the reasoning and leave the others to the points, which stay at hand. Leave it empty for a topic with a single point.
+- "topic" is a short heading for the outline: two to six words (at most 12 Chinese characters). Name the matter, not the conclusion or the meeting.
+- "text" opens the paragraph in bold. Give the main conclusion in one complete sentence of at most 28 Chinese characters or 18 words. Under "Payment terms", for example: "The first payment rose to 30%." Leave supporting details for the brief. Later points override earlier ones. State the answer, amount, decision or status, with the condition that limits it; do not describe the conversation.
+- "brief" is what a reader reads instead of the points: one or two plain sentences, together at most 75 Chinese characters or 45 words. Say how the points hang together: what follows from what, what stands against what, what it depends on. Start with new information. Do not repeat the conclusion, even in other words. It is not a list of the points in prose: name the one or two figures or examples that carry the reasoning and leave the others to the points, which stay at hand. Leave it empty for a topic with a single point.
 - "table" is only for points that compare three or more things of one kind (companies, products, options, periods) on the same attributes. The first column names the things, one per row; two to five columns, at most eight rows, a few words or a figure per cell, "" where the points do not say. The brief then says what the table shows, not what is in it. Most topics have no such comparison: leave "table" out.
 - In all three use only what the points under that topic say, and only figures that appear in them, written the same way. Keep proposals, plans and expectations marked as such. Add no remarks such as "unclear" or "to be verified".
 ${EXACT}
@@ -481,6 +481,19 @@ export interface BoardAnchors {
 
 /** Most new points under a topic just updated; a stage is asked for no more than this. */
 const MAX_NEW = 5
+/** Old arrangements stored headings without a stop. Only remove a verbatim first sentence, never a shared prefix. */
+function topicLead(entry: BoardTopic, lang: Lang): string {
+  const text = pointText(entry.conclusion).trim().replace(/^\*\*([^*]+)\*\*([。！？.!?…]?)$/u, "$1$2").trim()
+  const complete = /[。！？.!?…][”’」』"']*$/u.test(text)
+  const chinese = /\p{Script=Han}/u.test(text) || (lang === "zh" && !/[a-z]/i.test(text))
+  const stop = complete ? "" : chinese ? "。" : "."
+  const lead = text + stop
+  let detail = entry.brief ? pointText(entry.brief).trim() : ""
+  if (detail === text || detail === lead) detail = ""
+  else if (detail.startsWith(lead) && (/[。！？][”’」』"']*$/u.test(lead) || /\s/.test(detail.charAt(lead.length)))) detail = detail.slice(lead.length).trimStart()
+  return detail ? `**${lead}** ${detail}` : `**${lead}**`
+}
+
 /** Points that stand open under a topic without a brief; folding a single one more away saves no room. */
 const MAX_OPEN = 3
 
@@ -490,7 +503,7 @@ export const FOLD_CALLOUT = "meeting-more"
 /**
  * The board as note text, short enough to take in at a glance, with every point behind it. While the meeting runs (`fresh`) the
  * topics just updated lead with their new points; every other topic is one row that unfolds into its points. Afterwards every topic
- * is a section under its conclusion: the brief, a table where things are compared, and all points folded. Every point is written once.
+ * is a section under its name: a bold conclusion, the brief, a table where things are compared, and all points folded. Every point is written once.
  */
 export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, anchors: BoardAnchors, fresh?: FreshStage): string {
   const name = (entry: BoardTopic) => entry.topic || tr(lang, "note.otherTopic")
@@ -538,17 +551,16 @@ export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, a
   const sections = board.slice(lead.length)
   for (const entry of sections.filter((e) => !single(e))) {
     const points = shownPoints(entry)
-    const text = pointText(entry.conclusion)
+    out.push(`### ${name(entry)}`, "", topicLead(entry, lang), "")
     if (entry.brief) {
-      out.push(`### ${text}`, "", pointText(entry.brief), "")
       if (entry.table) out.push(...tableMarkdown(entry.table), "")
       out.push(...fold(tr(lang, "note.pointsAll", points.length), points))
       continue
     }
-    // Not arranged, or arranged before briefs were written: such a conclusion needs the topic's name, and the latest points stand open.
+    // Before a brief is available the latest points stand open.
     const open = points.length <= MAX_OPEN + 1 ? points : points.slice(-MAX_OPEN)
     const rest = points.slice(0, points.length - open.length)
-    out.push(`### ${name(entry)}${tr(lang, "note.topicSep")}${text}`, "", ...open.map(line), "")
+    out.push(...open.map(line), "")
     if (rest.length) out.push(...fold(tr(lang, "note.pointsRest", rest.length), rest))
   }
   const others = sections.filter(single)

@@ -42,6 +42,17 @@ test("before an overview covers a stage the stage lists its own to-dos and quest
   assert.equal(count(late, "渠道进展顺利。"), 1)
 })
 
+test("a list-only overview keeps the original checklist and questions after conversion to topics", () => {
+  const meta = twoStages([1, 2])
+  for (const s of meta.summaries) s.content!.layout = "topics"
+  meta.overview!.content!.paragraphs = []
+  const { markdown } = fakeSession({ meta }).session.noteSummary()
+  assert.equal(count(markdown, "交方案"), 1)
+  assert.equal(count(markdown, "是否扩招"), 1)
+  assert.match(markdown, /#### 待办\n- \[ \] 交方案/)
+  assert.doesNotMatch(markdown, /### 阶段/)
+})
+
 test("an overview that failed to merge a stage leaves that stage's own lists in place", () => {
   const meta = twoStages([1])
   meta.overview!.error = "网络中断"

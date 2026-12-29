@@ -113,11 +113,11 @@ test("afterwards a topic without a brief keeps its name and its latest points op
     { topic: "渠道", text: "渠道已通", unverified: [], points: ["1.1", "2.0.0"] },
     { topic: "签约", text: "渠道进展顺利", unverified: [], ref: "2.0", points: [] },
   ]
-  assert.deepEqual(shown(live("ended", { stages: [1, 2], topics })), ["- **收入**：收入 3 亿", "### 渠道：渠道已通", "- 渠道待定", "- 三家已签约", "#### 其他事项", "- **签约**：渠道进展顺利"])
+  assert.deepEqual(shown(live("ended", { stages: [1, 2], topics })), ["- **收入**：收入 3 亿", "### 渠道", "**渠道已通。**", "- 渠道待定", "- 三家已签约", "#### 其他事项", "- **签约**：渠道进展顺利"])
   assert.deepEqual(shown(live("ended", { stages: [1, 2], topics: [topics[0], topics[2]] })), ["- **收入**：收入 3 亿", "- **签约**：渠道进展顺利"], "nothing but single statements: a plain list")
   assert.deepEqual(shown(live("recording", { stages: [1], topics: topics.slice(0, 1) })).slice(0, 5), ["#### 刚更新 · 00:00–00:30", "- **渠道**：渠道进展顺利", "    - 三家已签约", "#### 其他主题", "- **收入**：收入 3 亿"], "resumed: what is new since then moves up")
   const stages = [reports(1, ["付款", "分三期付清", 7000, ...Array.from({ length: 6 }, (_, i): [string, number] => [`要点${i + 1}`, 1000 * (i + 1)])])]
-  assert.deepEqual(shown(fakeSession({ meta: { ...meetingMeta(), overview: undefined, status: "ended", summaries: stages } })), ["### 付款：分三期付清", "- 要点4", "- 要点5", "- 要点6", "> [!meeting-more]- 其余 3 条", "> - 要点1", "> - 要点2", "> - 要点3", "^m-20261027-abc123-t1000"])
+  assert.deepEqual(shown(fakeSession({ meta: { ...meetingMeta(), overview: undefined, status: "ended", summaries: stages } })), ["### 付款", "**分三期付清。**", "- 要点4", "- 要点5", "- 要点6", "> [!meeting-more]- 其余 3 条", "> - 要点1", "> - 要点2", "> - 要点3", "^m-20261027-abc123-t1000"])
 })
 
 const compared = () => {
@@ -136,8 +136,8 @@ test("afterwards a topic is its conclusion, a few sentences, a table where thing
   const { stages, accepted } = compared()
   const { session } = fakeSession({ meta: { ...meetingMeta(), overview: undefined, status: "ended", summaries: stages, arrangement: { stages: [1], ...accepted } } })
   assert.deepEqual(shown({ session } as ReturnType<typeof live>), [
-    "### 首笔付款定为 30%",
-    "乙方案的 30% 最高，所以选它，而不是 ==45%==。",
+    "### 付款",
+    "**首笔付款定为 30%。** 乙方案的 30% 最高，所以选它，而不是 ==45%==。",
     "| 方案 | 首笔 |",
     "| --- | --- |",
     "| 甲\\|A | 25% |",
@@ -155,6 +155,25 @@ test("afterwards a topic is its conclusion, a few sentences, a table where thing
   assert.deepEqual([1000, 2000, 7000].map((t) => anchors.get(t)?.split("-").at(-1)), ["t1000", "t1000", "t1000"])
 })
 
+test("the bold lead replaces only an exact opening sentence, not a qualification or a decimal", () => {
+  const { stages, accepted } = compared()
+  const { session } = fakeSession({ meta: { ...meetingMeta(), overview: undefined, status: "ended", summaries: stages, arrangement: { stages: [1], ...accepted } } })
+  const topic = accepted.topics[0]
+  const lead = (text: string, brief: string) => {
+    topic.text = text
+    topic.brief = { text: brief, unverified: [] }
+    return shown({ session } as ReturnType<typeof live>)[1]
+  }
+  assert.equal(lead("下周交付", "下周交付。先验收。"), "**下周交付。** 先验收。")
+  assert.equal(lead("下周交付", "下周交付仍需批准。"), "**下周交付。** 下周交付仍需批准。")
+  assert.equal(lead("Pay 3.", "Pay 3.5 instead."), "**Pay 3.** Pay 3.5 instead.")
+  assert.equal(lead("待定？", "待定？"), "**待定？**")
+  assert.equal(lead("结论是“暂缓。”", "等通知。"), "**结论是“暂缓。”** 等通知。")
+  assert.equal(lead("They asked “Why?”", "No reply."), "**They asked “Why?”** No reply.")
+  for (const text of ["**Approved**", "**Approved**."]) assert.equal(lead(text, "Pay now."), "**Approved.** Pay now.")
+  assert.equal(lead("结论是“暂缓。”", "结论是“暂缓。”先验收。"), "**结论是“暂缓。”** 先验收。")
+})
+
 test("a figure in the brief that another topic's points have is not marked, unless it is in doubt there", () => {
   const { proposed } = compared()
   const other = reports(2, ["交付", "2028 年交付", 9000, ["共 77 台", 9100]])
@@ -169,7 +188,7 @@ test("a conclusion that is not taken leaves no brief behind, so the topic keeps 
   const accepted = acceptArrangement([{ ...proposed, text: "3 家里选乙，首笔 45%" }], topicBoard(stages), missing)!
   assert.deepEqual([accepted.topics[0].text, accepted.topics[0].brief, accepted.topics[0].table], ["首笔 30%", undefined, undefined])
   const { session } = fakeSession({ meta: { ...meetingMeta(), overview: undefined, status: "ended", summaries: stages, arrangement: { stages: [1], ...accepted } } })
-  assert.equal(shown({ session } as ReturnType<typeof live>)[0], "### 付款：首笔 30%")
+  assert.deepEqual(shown({ session } as ReturnType<typeof live>).slice(0, 2), ["### 付款", "**首笔 30%。**"])
   assert.equal(acceptArrangement([{ ...proposed, brief: "" }], topicBoard(stages), missing)!.topics[0].table, undefined, "a table stands under a brief only")
 })
 
@@ -196,7 +215,7 @@ test("speakers are named in the brief and the table", () => {
   const { session } = fakeSession({ meta: { ...meetingMeta(), overview: undefined, status: "ended", summaries: stages, speakers: [{ id: "1", from: 0, name: "林总" }], arrangement: { stages: [1], ...accepted } } })
   session.utterances.push({ startMs: 0, endMs: 900, text: "选乙", speaker: "1" })
   const { markdown } = session.noteSummary()
-  assert.match(markdown, /^林总\s?选乙。$/m)
+  assert.match(markdown, /^\*\*首笔付款定为 30%。\*\* 林总\s?选乙。$/m)
   assert.match(markdown, /^\| 林总 \| 30% \|$/m)
 })
 
