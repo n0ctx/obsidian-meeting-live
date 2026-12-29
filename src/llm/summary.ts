@@ -9,6 +9,9 @@ import { spokenNumbers } from "./spokenNumbers.ts"
 export const OLD_SUMMARY_FOCUS = `Focus on the questions discussed, decisions and conclusions, action items, key numbers and dates, and disagreements or uncertainties.`
 export const DEFAULT_SUMMARY_FOCUS = `Focus on decisions and conclusions, the conditions attached to them, key numbers and dates, changes from what was said before, and disagreements.`
 
+/** What goes wrong when something is put into fewer words. */
+const EXACT = `- Short must not mean looser. Keep how much and how many ("several" is not "most", "some" is not "all"), how sure ("expected", "planned", "may", "if"), whose view it is when it is one side's or one person's, and what a statement is limited to (which companies, which product, which year). Do not join two facts under one subject, and state a cause, an order or a contrast only where your source states it. When there is no room for the limit, choose another fact.`
+
 const STAGE_CONTRACT = `You keep the summary of a meeting while it runs. It is a board: one entry per topic, each with a conclusion (where the topic stands now) and points (the facts behind it). Every few minutes you get the raw speech-to-text of the latest stretch and report which topics it moved. Your reader glances at the board during the meeting, and relies on it afterwards without having been there.
 
 Each transcript line starts with a [timestamp]. Report only what the "Current stage" transcript says. The board and the previous stage are context: do not repeat what they already contain.
@@ -29,6 +32,9 @@ Who says it:
 Rules:
 - Use only what the transcript says. Do not invent names, numbers or conclusions, and do not add your own suggestions.
 - Write numbers in digits with their unit, with the value as spoken.
+${EXACT}
+- Every figure keeps its year and what it counts: when a new year starts within a sentence, write it. Two companies named one after the other are two entries or two clauses, each with what was said of it.
+- The transcript is raw speech recognition. Where a sentence is too broken to tell what it says or whom it is about, leave it out: do not choose a reading, and do not give what is said of one company to the one named before it.
 - Leave out small talk and repeated examples. When a figure or name cannot be made out, leave it out and keep the rest; never add remarks such as "unclear" or "to be verified". When nothing of substance was said, return an empty "topics".
 - "t": copy the timestamp of the transcript line that supports the conclusion or the point.
 - Write in the same language as the transcript.
@@ -50,6 +56,7 @@ const ARRANGE_CONTRACT = `A meeting is over. Its points were noted down by topic
 - "brief" is what a reader reads instead of the points: two or three plain sentences, together at most 90 Chinese characters or 55 words. Say how the points hang together: what follows from what, what stands against what, what it depends on. Go on from the heading without repeating it. It is not a list of the points in prose: name the one or two figures or examples that carry the reasoning and leave the others to the points, which stay at hand. Leave it empty for a topic with a single point.
 - "table" is only for points that compare three or more things of one kind (companies, products, options, periods) on the same attributes. The first column names the things, one per row; two to five columns, at most eight rows, a few words or a figure per cell, "" where the points do not say. The brief then says what the table shows, not what is in it. Most topics have no such comparison: leave "table" out.
 - In all three use only what the points under that topic say, and only figures that appear in them, written the same way. Keep proposals, plans and expectations marked as such. Add no remarks such as "unclear" or "to be verified".
+${EXACT}
 - "points" lists the ids of the points that belong to the topic. Use every id exactly once. Do not rewrite points.
 - Speaker labels (the word for speaker and a number) stay exactly as given.
 - Write in the same language as the points.
