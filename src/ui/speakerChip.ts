@@ -1,7 +1,15 @@
-import type { Lang } from "../i18n/index.ts"
-import { speakerColor, speakerName } from "../meeting/speakers.ts"
+import { t } from "../i18n/index.ts"
+import type { MeetingSession } from "../meeting/session.ts"
+import { voiceColor, voiceLabel } from "../meeting/speakerNames.ts"
+import type { Utterance } from "../meeting/types.ts"
 
-/** A small coloured label naming a speaker; the colour comes from the id alone, so it never changes during a meeting. */
-export function speakerChip(parent: HTMLElement, speaker: string, lang: Lang): HTMLElement {
-  return parent.createSpan({ cls: `ml-spk ml-spk-${speakerColor(speaker)}`, text: speakerName(lang, speaker), attr: { "data-speaker": speaker } })
+/** A small coloured label saying who speaks: the name the voice was given, else its number. The colour stays the voice's own. */
+export function speakerChip(parent: HTMLElement, session: MeetingSession, u: Pick<Utterance, "speaker" | "startMs">, clickable = true): HTMLElement {
+  const id = u.speaker ?? ""
+  const name = session.speakerNameOf(u)
+  return parent.createSpan({
+    cls: `ml-spk ml-spk-${voiceColor(session.meta, id, name)}${clickable ? " is-link" : ""}`,
+    text: voiceLabel(session.noteLang, id, name),
+    attr: { "data-speaker": id, ...(clickable ? { title: t("speaker.rename") } : {}) },
+  })
 }

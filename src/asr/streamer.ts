@@ -12,6 +12,8 @@ export interface AsrEvents {
   onGap(gap: TranscriptGap): void
   onState(state: AsrState, detail?: string): void
   onLogId?(id: string): void
+  /** A connection is up; its sentences start at this timeline position or later, those of earlier connections before it. */
+  onConnected?(fromMs: number): void
 }
 
 export interface AsrOptions {
@@ -339,6 +341,7 @@ export class AsrStreamer {
         this.connection = connection
         this.retryIndex = 0
         if (logId) this.events.onLogId?.(logId)
+        this.events.onConnected?.(samplesToMs(base))
         this.setState("live")
       } catch (error) {
         if (generation !== this.generation || !this.running || this.ending) return

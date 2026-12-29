@@ -1,0 +1,252 @@
+import { AbstractInputSuggest, Modal, Notice, setIcon, type App } from "obsidian"
+import { inBackground } from "../background.ts"
+import { t } from "../i18n/index.ts"
+import { MIN_VOICE_LINES } from "../llm/speakerGuess.ts"
+import type { MeetingSession } from "../meeting/session.ts"
+import { namedText, stretchesUnsure, type Voice } from "../meeting/speakerNames.ts"
+import { formatClock, type SpeakerGuess, type Utterance } from "../meeting/types.ts"
+import { speakerChip } from "./speakerChip.ts"
+
+class NameSuggest extends AbstractInputSuggest<string> {
+  private readonly input: HTMLInputElement
+  private readonly names: string[]
+
+  constructor(app: App, input: HTMLInputElement, names: string[]) {
+    super(app, input)
+    this.input = input
+    this.names = names
+  }
+
+  protected getSuggestions(query: string): string[] {
+    const q = query.trim().toLowerCase()
+    return this.names.filter((n) => n.toLowerCase().includes(q) && n !== query).slice(0, 8)
+  }
+
+  renderSuggestion(name: string, el: HTMLElement): void {
+    el.setText(name)
+  }
+
+  override selectSuggestion(name: string): void {
+    this.setValue(name)
+    this.input.dispatchEvent(new Event("input"))
+    this.close()
+  }
+}
+
+export interface SpeakersOptions {
+  /** Names to offer while typing: the note's, and those given in other meetings. */
+  names: string[]
+  /** The voice to start at. */
+  focus?: { id: string; from: number }
+  /** Asks about the model service if needed, then has the model propose names. False when the user declined. */
+  guess(): Promise<boolean>
+}
+
+/** A line that lets one recognize a voice: long enough to hear, early enough to remember. */
+function sampleOf(voice: Voice): Utterance {
+  return voice.lines.slice(0, 30).reduce((best, u) => (u.text.length > best.text.length ? u : best))
+}
+
+const key = (v: { id: string; from: number }) => `${v.from}:${v.id}`
+
+/** Who is who: every voice of the meeting with what it said, and a field for its name. */
+export class SpeakersModal extends Modal {
+  private readonly session: MeetingSession
+  private readonly options: SpeakersOptions
+  /** What the fields hold, kept when the list is drawn again after the model answered. */
+  private readonly typed = new Map<string, string>()
+  private readonly inputs = new Map<string, HTMLInputElement>()
+  private showFew = false
+  private listEl!: HTMLElement
+  private statusEl!: HTMLElement
+  private askButton!: HTMLButtonElement
+  private takeAllButton!: HTMLButtonElement
+  private audio: HTMLAudioElement | undefined
+  private playing: HTMLElement | undefined
+
+  constructor(app: App, session: MeetingSession, options: SpeakersOptions) {
+    super(app)
+    this.session = session
+    this.options = options
+  }
+
+  override onOpen(): void {
+    this.modalEl.addClass("ml-modal", "ml-speakers-modal")
+    this.setTitle(t("speakers.title"))
+    const { contentEl, session } = this
+    contentEl.createDiv({ cls: "ml-speakers-intro", text: t("speakers.intro") })
+    if (stretchesUnsure(session.meta)) contentEl.createDiv({ cls: "ml-speakers-unsure", text: t("speakers.unsure") })
+    for (const v of session.voices) this.typed.set(key(v), v.name ?? "")
+    this.listEl = contentEl.createDiv({ cls: "ml-voices" })
+    this.statusEl = contentEl.createDiv({ cls: "ml-modal-status", attr: { role: "status" } })
+    const buttons = contentEl.createDiv({ cls: "modal-button-container" })
+    this.askButton = buttons.createEl("button", { cls: "ml-speakers-ask", text: t("speakers.ask") })
+    this.askButton.addEventListener("click", () => void this.ask())
+    this.takeAllButton = buttons.createEl("button")
+    this.takeAllButton.addEventListener("click", () => {
+      for (const g of this.offered()) this.fill(g)
+      this.renderActions()
+    })
+    buttons.createEl("button", { text: t("common.cancel") }).addEventListener("click", () => this.close())
+    buttons.createEl("button", { cls: "mod-cta", text: t("speakers.save") }).addEventListener("click", () => this.save())
+    this.render()
+    const focus = this.options.focus
+    const voice = focus && session.voices.find((v) => key(v) === key(focus))
+    if (voice && voice.lines.length < MIN_VOICE_LINES && !this.showFew) {
+      this.showFew = true
+      this.render()
+    }
+    const input = (focus && this.inputs.get(key(focus))) ?? [...this.inputs.values()].find((i) => !i.value)
+    input?.focus()
+    input?.scrollIntoView({ block: "center" })
+  }
+
+  /** Proposals whose field is still empty. */
+  private offered(): SpeakerGuess[] {
+    return this.session.openGuesses.filter((g) => !this.typed.get(key(g))?.trim())
+  }
+
+  private fill(g: SpeakerGuess): void {
+    this.typed.set(key(g), g.name)
+    const input = this.inputs.get(key(g))
+    if (input) input.value = g.name
+  }
+
+  private render(): void {
+    this.listEl.empty()
+    this.inputs.clear()
+    const voices = this.session.voices
+    const total = voices.reduce((sum, v) => sum + v.spokenMs, 0) || 1
+    const stretches = new Set(voices.map((v) => v.from)).size
+    const minor = (v: Voice) => v.lines.length < MIN_VOICE_LINES && !v.name
+    let from = -1
+    for (const v of voices) {
+      if (!this.showFew && minor(v)) continue
+      if (stretches > 1 && v.from !== from) this.listEl.createDiv({ cls: "ml-voices-stretch", text: t(v.from ? "speakers.stretch" : "speakers.stretchFirst", formatClock(v.from, true)) })
+      from = v.from
+      this.renderVoice(v, v.spokenMs / total)
+    }
+    const few = voices.filter(minor).length
+    if (few && !this.showFew) {
+      this.listEl.createEl("button", { cls: "ml-link ml-voices-few", text: t("speakers.few", few) }).addEventListener("click", () => {
+        this.showFew = true
+        this.render()
+      })
+    }
+    this.renderActions()
+  }
+
+  private renderVoice(v: Voice, share: number): void {
+    const { session } = this
+    const row = this.listEl.createDiv({ cls: "ml-voice" })
+    const head = row.createDiv({ cls: "ml-voice-head" })
+    speakerChip(head, session, { speaker: v.id, startMs: v.from }, false)
+    head.createSpan({ cls: "ml-voice-share", text: t("speakers.share", formatClock(v.spokenMs), Math.round(share * 100), v.lines.length) })
+    const input = head.createEl("input", { cls: "ml-voice-name", attr: { type: "text", spellcheck: "false", placeholder: t("speakers.placeholder"), "aria-label": t("speakers.nameOf", v.id) } })
+    input.value = this.typed.get(key(v)) ?? ""
+    this.inputs.set(key(v), input)
+    new NameSuggest(this.app, input, this.options.names)
+    input.addEventListener("input", () => {
+      this.typed.set(key(v), input.value)
+      this.renderActions()
+    })
+    this.quote(row, sampleOf(v), false)
+    const guess = session.openGuesses.find((g) => key(g) === key(v))
+    if (!guess) return
+    const offer = row.createDiv({ cls: "ml-voice-guess" })
+    const line = offer.createDiv({ cls: "ml-voice-guess-head" })
+    line.createSpan({ text: t("speakers.guess") })
+    line.createEl("strong", { text: guess.name })
+    const take = line.createEl("button", { cls: "ml-btn is-small", text: t("speakers.take") })
+    take.addEventListener("click", () => {
+      this.fill(guess)
+      this.renderActions()
+    })
+    const evidence = session.utterances.find((u) => Math.round(u.startMs) === guess.t)
+    if (evidence) this.quote(offer, evidence, true)
+  }
+
+  /** What was said, with the way to hear it. While recording there is none: the microphone would pick it up. */
+  private quote(parent: HTMLElement, u: Utterance, withSpeaker: boolean): void {
+    const el = parent.createDiv({ cls: "ml-voice-quote" })
+    if (this.session.status !== "recording") {
+      const play = el.createEl("button", { cls: "ml-icon-btn", attr: { "aria-label": t("speakers.play", formatClock(u.startMs)) } })
+      setIcon(play, "play")
+      play.addEventListener("click", () => this.play(u, play))
+    }
+    el.createSpan({ cls: "ml-voice-time", text: formatClock(u.startMs) })
+    el.createSpan({ text: withSpeaker ? namedText(u, this.session.speakerNameOf(u), this.session.noteLang) : u.text })
+  }
+
+  private play(u: Utterance, button: HTMLElement): void {
+    const again = this.playing === button
+    this.stopAudio()
+    if (again) return
+    const segment = this.session.meta.segments.find((s) => u.startMs >= s.startMs && u.startMs < s.startMs + s.durationMs)
+    if (!segment) return
+    const audio = new Audio(this.session.resourceUrl(segment.file))
+    this.audio = audio
+    this.playing = button
+    setIcon(button, "square")
+    // A little before and after: times come from the recognizer and may cut into the first word.
+    const end = (u.endMs - segment.startMs) / 1000 + 0.3
+    audio.addEventListener("loadedmetadata", () => (audio.currentTime = Math.max(0, (u.startMs - segment.startMs) / 1000 - 0.2)), { once: true })
+    audio.addEventListener("timeupdate", () => audio.currentTime >= end && this.audio === audio && this.stopAudio())
+    audio.addEventListener("ended", () => this.audio === audio && this.stopAudio())
+    audio.play().catch((error: Error) => {
+      if (this.audio !== audio) return
+      this.stopAudio()
+      new Notice(t("speakers.playFailed", error.message))
+    })
+  }
+
+  private stopAudio(): void {
+    this.audio?.pause()
+    this.audio = undefined
+    if (this.playing) setIcon(this.playing, "play")
+    this.playing = undefined
+  }
+
+  private renderActions(): void {
+    const offered = this.offered().length
+    const running = this.session.guessing.status === "running"
+    this.takeAllButton.setText(t("speakers.takeAll", offered))
+    this.takeAllButton.toggle(offered > 1)
+    // Asking again is for voices without a name or a proposal.
+    const open = this.session.voices.some((v) => v.lines.length >= MIN_VOICE_LINES && !this.typed.get(key(v))?.trim() && !this.session.openGuesses.some((g) => key(g) === key(v)))
+    this.askButton.toggle(open)
+    this.askButton.disabled = running
+    this.askButton.setText(t(running ? "speakers.asking" : "speakers.ask"))
+  }
+
+  private async ask(): Promise<void> {
+    const problem = this.session.llmProblem
+    this.statusEl.toggleClass("is-error", problem !== undefined)
+    if (problem) return this.statusEl.setText(t("notice.configureFirst", problem))
+    this.askButton.disabled = true
+    this.statusEl.setText(t("speakers.asking"))
+    try {
+      if (!(await this.options.guess())) {
+        this.statusEl.setText("")
+        return
+      }
+      this.statusEl.setText(this.session.openGuesses.length ? "" : t("speakers.noneFound"))
+    } catch (error) {
+      this.statusEl.addClass("is-error")
+      this.statusEl.setText(t("speakers.failed", (error as Error).message))
+    } finally {
+      if (this.listEl.isConnected) this.render()
+    }
+  }
+
+  private save(): void {
+    const changes = this.session.voices.filter((v) => (this.typed.get(key(v)) ?? "").trim() !== (v.name ?? "")).map((v) => ({ id: v.id, from: v.from, name: this.typed.get(key(v)) ?? "" }))
+    this.close()
+    if (changes.length) inBackground(this.session.nameSpeakers(changes).then(() => new Notice(t("speakers.saved"))))
+  }
+
+  override onClose(): void {
+    this.stopAudio()
+    this.contentEl.empty()
+  }
+}

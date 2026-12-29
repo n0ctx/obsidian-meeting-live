@@ -14,14 +14,16 @@ import { metered, type LlmClient } from "../llm/client.ts"
 import { writeMinutes } from "../llm/contextGuard.ts"
 import { acceptFixes, buildCorrectionMessages, correctionTerms, noTerms, parseFixes } from "../llm/correction.ts"
 import { acceptPolish, buildPolishMessages, parsePolish } from "../llm/polish.ts"
+import { MIN_VOICE_LINES, acceptGuesses, buildGuessMessages, guessBudget, parseGuesses, pickLines } from "../llm/speakerGuess.ts"
 import { buildOverviewMessages, buildSummaryMessages, capOverview, hasUnverified, isEmptySummary, overviewMarkdown, overviewProblems, overviewRetryMessage, parseSummary, summaryMarkdown, type LineAnchor } from "../llm/summary.ts"
 import type { MeetingLiveSettings } from "../settings.ts"
 import { dueCutoff, uncovered } from "./schedule.ts"
 import { placeCardHeading, placeSummary } from "./noteSummary.ts"
 import { noteLang } from "./labels.ts"
+import { nameAt, nameContent, namedText, namesWithin, stretchOf, stretchStarts, voicesOf, withLegend, withNames, type Voice } from "./speakerNames.ts"
 import { meetingFile, movedPath, noteName, transcriptFileName, type MeetingStore } from "./store.ts"
 import { audioLine, blockId, gapLine, linkTranscript, parseTranscript, retextTranscript, utteranceLine } from "./transcriptFormat.ts"
-import { formatClock, formatDate, formatDateTime, totalDuration, type AudioFormat, type AudioSegment, type MeetingMeta, type SummaryRecord, type TranscriptGap, type UsageKind, type Utterance } from "./types.ts"
+import { formatClock, formatDate, formatDateTime, totalDuration, type AudioFormat, type AudioSegment, type MeetingMeta, type SpeakerGuess, type SpeakerName, type SummaryRecord, type TranscriptGap, type UsageKind, type Utterance } from "./types.ts"
 
 export interface SessionEnv {
   store: MeetingStore
@@ -62,6 +64,7 @@ export interface Remembered {
 }
 
 export type SaveState = "saved" | "saving" | "error"
+export type GuessState = { status: "idle" } | { status: "running" } | { status: "error"; message: string }
 export type MinutesState = { status: "idle" } | { status: "running" } | { status: "error"; message: string }
 
 const LEVEL_HISTORY = 256
@@ -94,6 +97,8 @@ export class MeetingSession extends Events {
   savedAt = Date.now()
   minutes: MinutesState = { status: "idle" }
   overviewRunning = false
+  /** Asking the model who is speaking. */
+  guessing: GuessState = { status: "idle" }
   error: string | undefined
   deviceLabel = ""
   /** Recent input levels (0–1, perceptual), newest at levelCursor - 1. */
@@ -119,6 +124,8 @@ export class MeetingSession extends Events {
   private noteTimer: number | undefined
   /** The note's pairs the transcript was last corrected with, so an edit that leaves them as they were rewrites nothing. */
   private appliedPairs = ""
+  /** Names speakers had before they were renamed, for finding ticked to-dos worded with them. */
+  private readonly formerNames = new Set<string>()
 
   constructor(env: SessionEnv, folder: string, meta: MeetingMeta, transcript: string) {
     super()
@@ -231,6 +238,8 @@ export class MeetingSession extends Events {
       this.meta.status = "ended"
       await this.saveNow()
       this.emitChange()
+      // Goes with the summaries: whoever turned those off does not expect the model to be asked anything on its own.
+      if (this.env.settings().autoSummary) void this.guessSpeakers().catch((error) => console.warn("[meeting-live] working out who spoke failed", error))
       void this.syncName()
     })
   }
@@ -311,6 +320,9 @@ export class MeetingSession extends Events {
         },
         onLogId: (id) => {
           this.meta.asrLogIds = [...this.meta.asrLogIds.slice(-49), id]
+        },
+        onConnected: (fromMs) => {
+          if (this.asrRun?.speakers) this.meta.voiceStarts = [...new Set([...(this.meta.voiceStarts ?? []), Math.floor(fromMs)])]
         },
       })
       this.asr.restore(this.utterances)
@@ -617,6 +629,92 @@ export class MeetingSession extends Events {
     return this.asr.retune(this.watchActivity(resolved.connect), this.asrContext().hotwords, !resolved.speakers) ? "now" : "next"
   }
 
+  // ---------------------------------------------------------------- speakers
+
+  /** Every voice the recognizer told apart, with the name it was given. */
+  get voices(): Voice[] {
+    return voicesOf(this.meta, this.utterances)
+  }
+
+  speakerNameOf(u: Pick<Utterance, "speaker" | "startMs">): string | undefined {
+    return nameAt(this.meta, u.speaker, u.startMs)
+  }
+
+  /** Names for voices nobody has named yet, proposed by the model. */
+  get openGuesses(): SpeakerGuess[] {
+    return (this.meta.speakerGuesses ?? []).filter((g) => !this.meta.speakers?.some((s) => s.id === g.id && s.from === g.from))
+  }
+
+  dismissGuesses(): void {
+    this.meta.speakerGuesses = undefined
+    this.markDirty()
+    this.emitChange()
+  }
+
+  /**
+   * Gives voices their names (a blank one takes a name away). What is already written follows: the summaries in the note, and the line in
+   * the transcript file that says who S1, S2, … are. The stored text keeps its labels, so a wrong name is put right the same way.
+   */
+  async nameSpeakers(changes: SpeakerName[]): Promise<void> {
+    for (const { name } of this.meta.speakers ?? []) this.formerNames.add(name)
+    this.meta.speakers = withNames(this.meta.speakers, changes)
+    this.meta.speakerGuesses = this.openGuesses.length ? this.openGuesses : undefined
+    this.trigger("speakers")
+    this.emitChange()
+    await this.saveNow()
+    await this.publishSummary()
+    await this.writeLegend()
+  }
+
+  private writeLegend(): Promise<unknown> {
+    return this.writeIo(async () => {
+      const current = await this.env.store.readTranscript(this.transcriptPath)
+      const next = withLegend(current, this.meta.speakers, this.noteLang)
+      if (next !== current) await this.env.store.write(this.transcriptPath, next)
+    })
+  }
+
+  /** Names the note holds, for the model to match voices against and for the user to pick from. */
+  async noteNames(): Promise<string[]> {
+    return (await this.readVocabulary())?.hotwords ?? []
+  }
+
+  /**
+   * Asks the model who the unnamed voices are, one stretch at a time, since a number means one voice only within a stretch. What passes the
+   * checks is kept as proposals. Nothing is sent without a voice to ask about, a working model service and the user's agreement to it.
+   */
+  async guessSpeakers(): Promise<void> {
+    if (this.guessing.status === "running") return
+    const asked = this.voices.filter((v) => !v.name && v.lines.length >= MIN_VOICE_LINES)
+    if (asked.length === 0) return
+    const llm = this.llmFor("speakers")
+    if (llm.problem || !this.llmConsented) return
+    this.guessing = { status: "running" }
+    this.emitChange()
+    try {
+      const known = await this.noteNames()
+      const starts = stretchStarts(this.meta)
+      const found: SpeakerGuess[] = []
+      for (const from of new Set(asked.map((v) => v.from))) {
+        const voices = asked.filter((v) => v.from === from)
+        const named = this.voices.filter((v) => v.from === from && v.name)
+        const said = this.utterances.filter((u) => stretchOf(starts, u.startMs) === from)
+        const lines = pickLines(said, voices, known, guessBudget(llm.inputLimit), this.noteLang)
+        const raw = parseGuesses(await llm.complete(buildGuessMessages(this.meta.title, lines, voices, named, known, this.noteLang), { json: true }))
+        if (!raw) throw new Error(t("speakers.unreadable"))
+        found.push(...acceptGuesses(raw, said, voices, known))
+      }
+      this.meta.speakerGuesses = found.length ? found : undefined
+      this.guessing = { status: "idle" }
+      await this.saveNow()
+    } catch (error) {
+      this.guessing = { status: "error", message: (error as Error).message }
+      throw error
+    } finally {
+      this.emitChange()
+    }
+  }
+
   // ---------------------------------------------------------------- transcript
 
   /** A final is corrected before it is kept or written, so neither the transcript nor what the summaries read has the misheard word. */
@@ -711,7 +809,7 @@ export class MeetingSession extends Events {
     this.trigger("summary")
     try {
       await this.cleanWindow(record, items)
-      const messages = buildSummaryMessages(this.meta.title, this.env.settings().summaryFocus, record, items, previous, this.meta.overview?.content, this.noteLang)
+      const messages = buildSummaryMessages(this.meta.title, this.env.settings().summaryFocus, record, items, previous, this.meta.overview?.content, this.noteLang, namesWithin(this.meta, items))
       const text = await llm.complete(messages, { json: true })
       const content = parseSummary(text, items)
       record.content = content
@@ -853,7 +951,7 @@ export class MeetingSession extends Events {
     if (done.length === 0) return { markdown: "", anchors }
     const lang = this.noteLang
     const link = (ms: number) => this.summaryLink(ms)
-    const overview = this.meta.overview?.content
+    const overview = this.meta.overview?.content && nameContent(this.meta.overview.content, namesWithin(this.meta, this.utterances))
     const covered = new Set(overview ? this.meta.overview?.stages : [])
     const cited = new Set<number>()
     const anchorFor = (stage?: string): LineAnchor => (point, first) => {
@@ -870,7 +968,7 @@ export class MeetingSession extends Events {
     const stages = done.map((s) => {
       const stage = `${this.id}-s${s.index}`
       for (const ms of s.utterances) if (!anchors.has(ms)) anchors.set(ms, stage)
-      return summaryMarkdown(s, link, "###", anchorFor(stage), lang, !covered.has(s.index))
+      return summaryMarkdown(this.named(s), link, "###", anchorFor(stage), lang, !covered.has(s.index))
     })
     const index = overview ? overviewMarkdown(overview, link, "####", lang, anchorFor()) : ""
     const unverified = hasUnverified(overview) || done.some((s) => hasUnverified(s.content))
@@ -879,13 +977,19 @@ export class MeetingSession extends Events {
     return { markdown, anchors }
   }
 
+  /** The stage worded with the names of who spoke in it. */
+  private named(s: SummaryRecord): SummaryRecord {
+    return s.content ? { ...s, content: nameContent(s.content, namesWithin(this.meta, this.utterances, s.startMs, s.endMs)) } : s
+  }
+
   /** Writes the summaries into the meeting's note, right below its block, and links each transcript time back to them. */
   publishSummary(): Promise<unknown> {
     const { markdown, anchors } = this.noteSummary()
     const note = this.noteLink
+    const people = [...new Set([...(this.meta.speakers ?? []).map((s) => s.name), ...this.formerNames])]
     return this.writeIo(async () => {
       await this.env.store.editNote(this.meta.notePath, (content) => placeCardHeading(content, this.id, tr(this.noteLang, "note.cardHeading")))
-      await this.env.store.editNote(this.meta.notePath, (content) => placeSummary(content, this.id, markdown))
+      await this.env.store.editNote(this.meta.notePath, (content) => placeSummary(content, this.id, markdown, people))
       const path = this.transcriptPath
       const current = await this.env.store.readTranscript(path)
       const linked = linkTranscript(current, (ms) => {
@@ -898,6 +1002,15 @@ export class MeetingSession extends Events {
 
   // ---------------------------------------------------------------- minutes
 
+  /** The transcript as minutes are written from: whoever has a name speaks under it, the others keep their label. */
+  private namedUtterances(): Utterance[] {
+    const starts = stretchStarts(this.meta)
+    return this.utterances.map((u) => {
+      const name = nameAt(this.meta, u.speaker, u.startMs, starts)
+      return name ? { startMs: u.startMs, endMs: u.endMs, text: namedText(u, name, this.noteLang) } : u
+    })
+  }
+
   async generateMinutes(prompt: string, notes: { path: string; content: string }[], onProgress?: (text: string) => void): Promise<string> {
     const llm = this.llmFor("minutes")
     if (llm.problem) throw new Error(llm.problem)
@@ -907,7 +1020,7 @@ export class MeetingSession extends Events {
     this.emitChange()
     try {
       const lang = this.noteLang
-      const input = { title: this.meta.title, date: formatDate(new Date(this.meta.createdAt)), utterances: this.utterances, summaries: this.meta.summaries, notes, lang }
+      const input = { title: this.meta.title, date: formatDate(new Date(this.meta.createdAt)), utterances: this.namedUtterances(), summaries: this.meta.summaries.map((s) => this.named(s)), notes, lang }
       const text = await writeMinutes(llm, prompt, input, { focus: this.env.settings().summaryFocus, onProgress })
       const path = await this.env.store.uniquePath(this.folder, meetingFile(this.meta.name, tr(lang, "note.minutesFile")), "md")
       const note = this.meta.notePath.replace(/\.md$/, "")

@@ -14,6 +14,8 @@ export class MeetingManager extends Events {
   private readonly folders = new Map<string, { folder: string; notePath: string }>()
   private readonly sessions = new Map<string, MeetingSession>()
   private readonly loading = new Map<string, Promise<MeetingSession | undefined>>()
+  /** Names given to speakers, by meeting, as the scan found them; a loaded session knows its own. */
+  private readonly names = new Map<string, string[]>()
   private ready: Promise<void> | undefined
   active: MeetingSession | undefined
 
@@ -31,6 +33,7 @@ export class MeetingManager extends Events {
         if (this.sessions.has(meta.id)) continue
         if (await MeetingSession.recover(this.store, meta)) await this.store.saveMeta(folder, meta)
         this.folders.set(meta.id, { folder, notePath: meta.notePath })
+        if (meta.speakers?.length) this.names.set(meta.id, meta.speakers.map((s) => s.name))
       }
     })())
     // A scan that failed must not be remembered as the answer: the next call scans again.
@@ -65,6 +68,16 @@ export class MeetingManager extends Events {
 
   loaded(id: string): MeetingSession | undefined {
     return this.sessions.get(id)
+  }
+
+  /** Names given to speakers in other meetings, those that come up most first: colleagues sit in meeting after meeting. */
+  namesElsewhere(id: string): string[] {
+    const names = new Map(this.names)
+    for (const [key, session] of this.sessions) names.set(key, (session.meta.speakers ?? []).map((s) => s.name))
+    names.delete(id)
+    const count = new Map<string, number>()
+    for (const list of names.values()) for (const name of new Set(list)) count.set(name, (count.get(name) ?? 0) + 1)
+    return [...count].sort((a, b) => b[1] - a[1]).map(([name]) => name)
   }
 
   fullPath(path: string): string {

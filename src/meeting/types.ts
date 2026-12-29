@@ -72,6 +72,20 @@ export interface MeetingOverview {
   model?: string
 }
 
+/** Who a speaker label stands for in one stretch of the meeting, as the user said (see speakerNames.ts). */
+export interface SpeakerName {
+  id: string
+  /** Where the stretch starts on the timeline: labels start over whenever recognition connects anew. */
+  from: number
+  name: string
+}
+
+/** A name the model proposes for a voice; it counts for nothing until the user takes it. */
+export interface SpeakerGuess extends SpeakerName {
+  /** Start of the transcript line it rests on. */
+  t: number
+}
+
 export type SummaryStatus = "pending" | "running" | "done" | "failed"
 
 export interface SummaryRecord {
@@ -94,7 +108,7 @@ export interface SummaryRecord {
 }
 
 /** What the model was used for in a meeting, for adding up its tokens. */
-export type UsageKind = "cleanup" | "summary" | "overview" | "minutes"
+export type UsageKind = "cleanup" | "summary" | "overview" | "minutes" | "speakers"
 
 /** Tokens a meeting's requests of one kind used, as the service reported them. */
 export interface UsageTotals {
@@ -137,6 +151,10 @@ export interface MeetingMeta {
   /** Misheard words the user chose to have corrected throughout the meeting while editing its transcript. */
   learned?: Correction[]
   usage?: Partial<Record<UsageKind, UsageTotals>>
+  /** Where a connection that labels speakers began, on the timeline: from there on a number may mean someone else. */
+  voiceStarts?: number[]
+  speakers?: SpeakerName[]
+  speakerGuesses?: SpeakerGuess[]
 }
 
 export function totalDuration(meta: MeetingMeta): number {

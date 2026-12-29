@@ -114,8 +114,18 @@ const server = createServer(async (req, res) => {
       const lines = [...user.matchAll(/^\[(\d{2}:\d{2}:\d{2})\] (.+)$/gm)].map((m) => ({ t: m[1], text: m[2] }))
       const isSummary = request.messages[0]?.content.includes("Output one JSON object only")
       const isPolish = request.messages[0]?.content.startsWith("You tidy")
+      const isSpeakers = request.messages[0]?.content.startsWith("You work out who is speaking")
       let content: string
-      if (isPolish) {
+      if (isSpeakers) {
+        // Whoever answers right after "X总，" or "X总您" is X: enough to see proposals come, be checked and be taken.
+        const said = [...user.matchAll(/^\[(\d{2}:\d{2}:\d{2})\] (\S+ \w+)[：:] ?(.+)$/gm)].map((m) => ({ t: m[1], label: m[2], text: m[3] }))
+        const speakers = said.flatMap((line, i) => {
+          const name = /([\u3400-\u9fff]总)(?:，|您)/.exec(line.text)?.[1]
+          const next = said[i + 1]
+          return name && next && next.label !== line.label ? [{ label: next.label, name, t: line.t }] : []
+        })
+        content = JSON.stringify({ speakers })
+      } else if (isPolish) {
         // Tidies the way the prompt asks, crudely: leading hesitation sounds go.
         const tidied = [...user.matchAll(/^(\d+)\. (?:\S+ \d+[：:] ?)?(.+)$/gm)].flatMap((m) => {
           const text = m[2].replace(/^(?:[嗯啊呃哎][，,、 ]*)+/, "")

@@ -362,7 +362,9 @@
 .ml-alert.is-visible { display: flex; animation: ml-rise 220ms var(--ml-ease) both; }
 .ml-alert[data-tone="warn"] { border-color: color-mix(in srgb, var(--ml-warn) 32%, transparent); background: var(--ml-warn-wash); color: color-mix(in srgb, var(--ml-warn) 45%, var(--ml-ink)); }
 .ml-alert[data-tone="error"] { border-color: color-mix(in srgb, var(--ml-rec) 32%, transparent); background: var(--ml-rec-wash); color: color-mix(in srgb, var(--ml-rec) 40%, var(--ml-ink)); }
+.ml-alert[data-tone="info"] { border-color: var(--ml-line-strong); background: var(--ml-hover); color: var(--ml-ink); }
 .ml-alert-icon { display: inline-flex; flex: none; margin-top: 2px; }
+.ml-alert[data-tone="info"] .ml-alert-icon { color: var(--ml-primary); }
 .ml-alert[data-tone="warn"] .ml-alert-icon { color: var(--ml-warn); }
 .ml-alert[data-tone="error"] .ml-alert-icon { color: var(--ml-rec); }
 .ml-alert-icon svg { width: 14px; height: 14px; }
@@ -547,6 +549,8 @@
   font-weight: 600;
   white-space: nowrap;
 }
+.ml-spk.is-link { cursor: pointer; }
+.ml-spk.is-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ml-spk-1 { color: var(--ml-speaker-1); }
 .ml-spk-2 { color: var(--ml-speaker-2); }
 .ml-spk-3 { color: var(--ml-speaker-3); }
@@ -561,7 +565,7 @@
   font-size: 11.5px;
   line-height: 1.5;
 }
-.ml-speaker-note.is-visible { display: block; }
+.ml-speaker-note.is-visible { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
 
 .ml-line.is-interim { margin: 0 10px 0 calc(var(--ml-pad) - 8px); }
 .ml-line.is-interim:not(.is-visible) { display: none; }
@@ -949,12 +953,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.ml-card button.ml-chip { padding: 0; border: none; background: none; box-shadow: none; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.ml-card button.ml-chip:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ml-statusline .ml-chip { margin-right: 16px; }
 .ml-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .ml-chip-icon { display: inline-flex; flex: none; }
 .ml-chip-icon svg { width: 12px; height: 12px; }
 .ml-chip[data-tone="ok"] { color: var(--ml-ok); }
-.ml-chip[data-tone="busy"] { color: var(--ml-accent); }
+.ml-chip:is([data-tone="busy"], [data-tone="info"]) { color: var(--ml-accent); }
 .ml-chip[data-tone="busy"] .ml-chip-icon { animation: ml-breathe 1.6s ease-in-out infinite; }
 
 /* The item that needs attention is raised, the way a desktop status bar raises an active toggle. */
@@ -1466,3 +1472,24 @@
   font-size: 0;
   line-height: 0;
 }
+
+/* Who is speaking: every voice with a line to hear and a field for its name. */
+.ml-speakers-modal { width: min(680px, 92vw); }
+.ml-speakers-intro { color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+.ml-speakers-unsure { margin-top: 8px; color: var(--text-warning); font-size: 12.5px; line-height: 1.6; }
+.ml-voices { max-height: min(56vh, 560px); margin-top: 12px; overflow-y: auto; }
+.ml-voices-stretch { padding: 12px 0 4px; color: var(--text-muted); font-size: 12px; font-weight: 600; }
+.ml-voice { padding: 12px 4px; border-top: 1px solid var(--background-modifier-border); }
+.ml-voice-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.ml-voice-head .ml-spk { margin-right: 0; font-size: 13px; }
+.ml-voice-share { flex: 1; min-width: 140px; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ml-voice-head input.ml-voice-name { width: 180px; }
+.ml-voice-quote { display: flex; gap: 6px; align-items: baseline; margin-top: 6px; color: var(--text-muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.ml-voice-quote > :last-child { min-width: 0; }
+.ml-voice-quote .ml-icon-btn { flex: none; align-self: flex-start; }
+.ml-voice-time { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ml-voice-guess { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--background-secondary); font-size: 13px; }
+.ml-voice-guess-head { display: flex; gap: 6px; align-items: center; }
+.ml-voice-guess-head .ml-btn { margin-left: auto; }
+.ml-modal .ml-voices-few { margin: 10px 4px; }
+.ml-speakers-modal .ml-speakers-ask { margin-right: auto; }

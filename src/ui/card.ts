@@ -23,6 +23,8 @@ export interface CardHost {
   llm(): LlmClient
   ensureConsent(kinds?: Destination["kind"][]): Promise<boolean>
   openMinutes(session: MeetingSession): Promise<void>
+  /** Shows who is who, at the voice of `u` when given. */
+  openSpeakers(session: MeetingSession, u?: Utterance): Promise<void>
   /** Summarizes what is new, after asking about the model service if it is a new one. */
   summarize(session: MeetingSession): Promise<void>
   /** Agrees to the current model service and lets the summaries that waited for it go out. */
@@ -113,6 +115,10 @@ export class MeetingCard extends MarkdownRenderChild {
     })
     on("retext", () => {
       this.transcript?.refreshTexts()
+      this.renderCaption()
+    })
+    on("speakers", () => {
+      this.transcript?.refreshSpeakers()
       this.renderCaption()
     })
     on("interim", () => {
@@ -261,6 +267,7 @@ export class MeetingCard extends MarkdownRenderChild {
     this.iconButton(actions, "file-text", t("card.openRaw"), () => this.host.openPath(session.transcriptPath))
     this.transcript = new TranscriptPane(this.body, session, actions)
     this.transcript.onSeek = (ms) => void this.player?.play(ms)
+    this.transcript.onSpeakers = (u) => inBackground(this.host.openSpeakers(session, u))
   }
 
   private buildHero(): void {
@@ -370,6 +377,8 @@ export class MeetingCard extends MarkdownRenderChild {
         if (failed) chips.push({ icon: "triangle-alert", text: failed > 1 ? t("card.chip.summariesFailed", failed) : t("card.chip.summaryFailed"), tone: "warn" })
         else if (session.meta.overview?.error && !session.overviewRunning) chips.push({ icon: "triangle-alert", text: t("card.chip.overviewFailed"), tone: "warn" })
       }
+      const guesses = session.isLive ? 0 : session.openGuesses.length
+      if (guesses) chips.push({ icon: "users", text: t("card.chip.guesses", guesses), tone: "info", action: () => inBackground(this.host.openSpeakers(session)) })
       const save = session.saveState
       chips.push({ icon: save === "error" ? "triangle-alert" : "check", text: save === "error" ? t("card.chip.saveFailed") : save === "saving" ? t("card.chip.saving") : t("card.chip.saved"), tone: save === "error" ? "error" : "idle" })
       // Least important last: it is the first to drop when the header runs out of room.
@@ -380,7 +389,8 @@ export class MeetingCard extends MarkdownRenderChild {
     this.chips.dataset.key = key
     this.chips.empty()
     for (const chip of chips) {
-      const el = this.chips.createSpan({ cls: "ml-chip", attr: chip.title ? { "aria-label": chip.title } : {} })
+      const el = this.chips.createEl(chip.action ? "button" : "span", { cls: "ml-chip", attr: chip.title ? { "aria-label": chip.title } : {} })
+      if (chip.action) el.addEventListener("click", chip.action)
       el.dataset.tone = chip.tone
       setIcon(el.createSpan({ cls: "ml-chip-icon" }), chip.icon)
       el.createSpan({ text: chip.text })
@@ -466,6 +476,7 @@ export class MeetingCard extends MarkdownRenderChild {
     if (session.isLive && (session.asrState === "failed" || session.asrState === "reconnecting")) {
       menu.addItem((i) => i.setTitle(t("card.menu.reconnect")).setIcon("refresh-cw").onClick(() => this.retryAsr()))
     }
+    if (session.voices.length) menu.addItem((i) => i.setTitle(t("card.menu.speakers")).setIcon("users").onClick(() => inBackground(this.host.openSpeakers(session))))
     menu.addItem((i) => i.setTitle(t("card.menu.minutes")).setIcon("file-pen-line").onClick(() => inBackground(this.host.openMinutes(session))))
     menu.addSeparator()
     menu.addItem((i) => i.setTitle(t("card.menu.openRaw")).setIcon("captions").onClick(() => this.host.openPath(session.transcriptPath)))
@@ -533,10 +544,16 @@ export class MeetingCard extends MarkdownRenderChild {
         actions.push([t("card.alert.merge"), () => this.withLlm(() => session.updateOverview())])
       }
     }
+    const guesses = session.isLive ? [] : session.openGuesses
+    if (!text && guesses.length) {
+      tone = "info"
+      text = t("card.alert.guesses", [...new Set(guesses.map((g) => g.name))].join(t("card.alert.guessesSep")))
+      actions.push([t("card.alert.guessesOpen"), () => inBackground(this.host.openSpeakers(session))], [t("card.alert.guessesDismiss"), () => session.dismissGuesses()])
+    }
     this.alertEl.toggleClass("is-visible", !!text)
     if (!text) return
     this.alertEl.dataset.tone = tone
-    setIcon(this.alertEl.createSpan({ cls: "ml-alert-icon" }), tone === "error" ? "circle-alert" : "triangle-alert")
+    setIcon(this.alertEl.createSpan({ cls: "ml-alert-icon" }), tone === "error" ? "circle-alert" : tone === "info" ? "users" : "triangle-alert")
     this.alertEl.createDiv({ cls: "ml-alert-text", text })
     for (const [label, action] of actions) {
       const b = this.alertEl.createEl("button", { cls: "ml-link", text: label })
@@ -559,7 +576,7 @@ export class MeetingCard extends MarkdownRenderChild {
     // The speaker is named where it changes, so a stretch by one person reads as one run.
     let speaker: string | undefined
     const named = (into: HTMLElement, u: Utterance) => {
-      if (u.speaker && u.speaker !== speaker) speakerChip(into, u.speaker, session.noteLang)
+      if (u.speaker && u.speaker !== speaker) speakerChip(into, session, u, false)
       speaker = u.speaker ?? speaker
     }
     finals.forEach((u, i) => {

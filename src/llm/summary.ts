@@ -1,5 +1,5 @@
 import { tr, uiLang, type Lang } from "../i18n/index.ts"
-import { hasSpeakers, labelledText } from "../meeting/speakers.ts"
+import { hasSpeakers, labelledText, speakerName } from "../meeting/speakers.ts"
 import { formatClock, parseClock, type MeetingMeta, type SummaryContent, type SummaryParagraph, type SummaryPoint, type SummaryRecord, type Utterance } from "../meeting/types.ts"
 import type { ChatMessage } from "./client.ts"
 
@@ -43,6 +43,7 @@ const OVERVIEW_CONTRACT = `You keep a running overview of a meeting in progress.
 - Use only what the overview and summaries say. Do not invent names, numbers or conclusions.
 - Keep plans, forecasts and estimates marked as such, and numbers and units exactly as given.
 - "t": copy the [timestamp] where the topic first came up, or of the to-do or question.
+- Speaker labels (the word for speaker and a number) stay exactly as given.
 - "topic" names the entry's subject in a few words. Leave "title" empty.
 - Write in the same language as the summaries.
 
@@ -59,7 +60,13 @@ export function transcriptLines(utterances: Utterance[], lang: Lang = uiLang()):
 }
 
 /** Told to the model whenever lines carry speaker labels, so it neither takes them for names nor trusts them across a reconnect. */
-const SPEAKER_CAUTION = "Note: some lines begin with a speaker label. Labels are told apart by voice and are not names; the same number may refer to a different person after a connection was lost and restored."
+const SPEAKER_CAUTION = "Note: some lines begin with a speaker label. Labels are told apart by voice and are not names; the same number may refer to a different person after a connection was lost and restored. To say who said something, copy the label exactly, with its number."
+
+/** Who the labels stand for, so the model follows who is meant; it still writes the label, which is shown as the name and can be renamed. */
+function speakerRoster(names: Map<string, string> | undefined, lang: Lang): string[] {
+  if (!names?.size) return []
+  return [`The speakers identified so far: ${[...names].map(([id, name]) => `${speakerName(lang, id)} = ${name}`).join("; ")}. Still write the label, not the name: it is replaced by the name when shown.`]
+}
 
 /** The caution about speaker labels, when any of these utterances has one. */
 export const speakerCaution = (utterances: Utterance[]): string | undefined => (hasSpeakers(utterances) ? SPEAKER_CAUTION : undefined)
@@ -92,7 +99,7 @@ function stageDigest(s: SummaryRecord): string {
 
 const withFocus = (contract: string, focus: string) => (focus.trim() ? `${contract}\n\nFocus:\n${focus.trim()}` : contract)
 
-export function buildSummaryMessages(title: string, focus: string, window: { startMs: number; endMs: number }, utterances: Utterance[], previous: SummaryRecord[], overview: SummaryContent | undefined, lang: Lang = uiLang()): ChatMessage[] {
+export function buildSummaryMessages(title: string, focus: string, window: { startMs: number; endMs: number }, utterances: Utterance[], previous: SummaryRecord[], overview: SummaryContent | undefined, lang: Lang = uiLang(), names?: Map<string, string>): ChatMessage[] {
   const last = previous.filter((s) => s.status === "done").at(-1)
   const user = [
     `Meeting: ${title}`,
@@ -104,7 +111,7 @@ export function buildSummaryMessages(title: string, focus: string, window: { sta
     last ? stageDigest(last) : "(none)",
     "",
     `Current stage transcript (${formatClock(window.startMs, true)}–${formatClock(window.endMs, true)}):`,
-    ...(hasSpeakers(utterances) ? [SPEAKER_CAUTION] : []),
+    ...(hasSpeakers(utterances) ? [SPEAKER_CAUTION, ...speakerRoster(names, lang)] : []),
     transcriptLines(utterances, lang),
   ].join("\n")
   return [
@@ -169,10 +176,13 @@ const FIGURE = /(?:(?<![\d.])[$€£¥￥]\s?)?(?<![A-Za-z\d.])\d+(?:[.,:]\d+)*(
 
 const numbersIn = (text: string) => (text.match(NUMBER) ?? []).map((n) => n.replace(/,/g, ""))
 
+/** A speaker label in a model's text. Its number says who spoke; it is not a figure, and the transcript's text never contains it. */
+const SPEAKER_LABEL = /(?:说话人|[Ss]peaker)\s?\d+/g
+
 /** Numbers in the text that do not appear as whole numbers in the source, ignoring spaces and thousands separators. */
 export function unverifiedNumbers(text: string, source: string): string[] {
   const haystack = source.replace(/[\s,，]/g, "")
-  const missing = numbersIn(text).filter((n) => !new RegExp(`(?<![\\d.])${n.replace(/\./g, "\\.")}(?!\\.?\\d)`).test(haystack))
+  const missing = numbersIn(text.replace(SPEAKER_LABEL, " ")).filter((n) => !new RegExp(`(?<![\\d.])${n.replace(/\./g, "\\.")}(?!\\.?\\d)`).test(haystack))
   return [...new Set(missing)]
 }
 
@@ -186,7 +196,10 @@ export interface TextPart {
 export function splitFigures(item: SummaryPoint): TextPart[] {
   const parts: TextPart[] = []
   let last = 0
+  const labels = [...item.text.matchAll(SPEAKER_LABEL)].map((m) => [m.index, m.index + m[0].length])
   for (const match of item.text.matchAll(FIGURE)) {
+    // Summaries stored before labels were told from figures list the label's number as unverified.
+    if (labels.some(([from, to]) => match.index >= from && match.index < to)) continue
     if (match.index > last) parts.push({ text: item.text.slice(last, match.index), figure: false, unverified: false })
     parts.push({ text: match[0], figure: true, unverified: numbersIn(match[0]).some((n) => item.unverified.includes(n)) })
     last = match.index + match[0].length
@@ -306,7 +319,7 @@ function pointMarkdown(point: SummaryPoint, link: TimeLink): string {
 
 /** Whether any point of the content has a figure the transcript does not contain. */
 export function hasUnverified(content: SummaryContent | undefined): boolean {
-  return !!content && [...content.paragraphs, ...content.todos, ...content.open].some((p) => p.unverified.length > 0)
+  return !!content && [...content.paragraphs, ...content.todos, ...content.open].some((p) => splitFigures(p).some((part) => part.unverified))
 }
 
 /** Block id to put on a summary line, if any; `first` marks the first line of a stage. */

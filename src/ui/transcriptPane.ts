@@ -3,7 +3,8 @@ import { t } from "../i18n/index.ts"
 import { gapReason } from "../meeting/gap.ts"
 import type { Correction } from "../asr/corrections.ts"
 import type { MeetingSession } from "../meeting/session.ts"
-import { hasSpeakers, labelledText } from "../meeting/speakers.ts"
+import { namedText } from "../meeting/speakerNames.ts"
+import { hasSpeakers } from "../meeting/speakers.ts"
 import { formatClock, type TranscriptGap, type Utterance } from "../meeting/types.ts"
 import { speakerChip } from "./speakerChip.ts"
 
@@ -40,6 +41,8 @@ export class TranscriptPane {
   /** The list has to be drawn again, once the edit under way is over. */
   private redrawDue = false
   onSeek: ((ms: number) => void) | undefined
+  /** A speaker's label was clicked, or the button that names them all (without a line). */
+  onSpeakers: ((u?: Utterance) => void) | undefined
 
   constructor(parent: HTMLElement, session: MeetingSession, actions: HTMLElement) {
     this.session = session
@@ -50,7 +53,9 @@ export class TranscriptPane {
     this.countEl = title.createSpan({ cls: "ml-count" })
     head.appendChild(actions)
 
-    this.speakerNoteEl = this.el.createDiv({ cls: "ml-speaker-note", text: t("speaker.note") })
+    this.speakerNoteEl = this.el.createDiv({ cls: "ml-speaker-note" })
+    this.speakerNoteEl.createSpan({ text: t("speaker.note") })
+    this.speakerNoteEl.createEl("button", { cls: "ml-link", text: t("speaker.nameThem") }).addEventListener("click", () => this.onSpeakers?.())
     this.scroller = this.el.createDiv({ cls: "ml-scroll" })
     this.emptyEl = this.scroller.createDiv({ cls: "ml-empty" })
     this.list = this.scroller.createDiv({ cls: "ml-lines" })
@@ -68,6 +73,7 @@ export class TranscriptPane {
       const target = event.target as HTMLElement
       const ts = target.closest<HTMLElement>(".ml-ts")
       if (ts?.dataset.ms) this.onSeek?.(Number(ts.dataset.ms))
+      else if (target.closest(".ml-spk")) this.onSpeakers?.(this.session.utterances.find((x) => String(x.startMs) === target.closest<HTMLElement>(".ml-line")?.dataset.ms))
       else if (target.closest(".ml-text") && !target.closest("textarea")) this.editAt(event)
     })
     this.renderAll()
@@ -184,6 +190,15 @@ export class TranscriptPane {
     this.stickToEnd(this.follow)
   }
 
+  /** Words the labels in the rows already there anew, after a speaker was named. */
+  refreshSpeakers(): void {
+    for (const u of this.session.utterances) {
+      const chip = this.rows.get(Math.round(u.startMs))?.querySelector<HTMLElement>(".ml-spk")
+      if (chip) chip.replaceWith(speakerChip(createDiv(), this.session, u))
+    }
+    this.renderInterim()
+  }
+
   /** Follows new text to the end of the list, but never scrolls away the line being edited or the bar under the line edited last. */
   private stickToEnd(stick: boolean): void {
     if (!stick || this.edit) return
@@ -216,7 +231,7 @@ export class TranscriptPane {
     const ts = row.createEl("button", { cls: "ml-ts", text: formatClock(u.startMs), attr: { "aria-label": t("transcript.playFrom", formatClock(u.startMs)) } })
     ts.dataset.ms = String(u.startMs)
     const text = row.createDiv({ cls: "ml-text" })
-    if (u.speaker) speakerChip(text, u.speaker, this.session.noteLang)
+    if (u.speaker) speakerChip(text, this.session, u)
     text.createSpan({ cls: "ml-said", text: u.text })
     row.dataset.ms = String(u.startMs)
     this.rows.set(Math.round(u.startMs), row)
@@ -258,7 +273,7 @@ export class TranscriptPane {
       let speaker: string | undefined
       for (const u of interims) {
         // A chip only where the speaker changes; a run by one speaker stays one stretch of text.
-        if (u.speaker && u.speaker !== speaker) speakerChip(body, u.speaker, this.session.noteLang)
+        if (u.speaker && u.speaker !== speaker) speakerChip(body, this.session, u, false)
         speaker = u.speaker ?? speaker
         body.appendText(u.text)
       }
@@ -333,6 +348,6 @@ export class TranscriptPane {
   }
 
   plainText(): string {
-    return this.session.utterances.map((u) => `[${formatClock(u.startMs, true)}] ${labelledText(u, this.session.noteLang)}`).join("\n")
+    return this.session.utterances.map((u) => `[${formatClock(u.startMs, true)}] ${namedText(u, this.session.speakerNameOf(u), this.session.noteLang)}`).join("\n")
   }
 }

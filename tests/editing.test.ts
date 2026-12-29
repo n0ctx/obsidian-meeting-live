@@ -171,6 +171,30 @@ test("a recognizer that labels speakers is not reopened; it gets the word when t
   await session.stop()
 })
 
+test("a name given to a voice holds for its connection only: after a pause the same number is someone to be named again", async (t) => {
+  const { session, connections, hear } = liveSession(t, { speakers: true })
+  await session.start()
+  await settle()
+  hear()
+  connections[0].emit([{ ...final("你好", 0, 400), speaker: "1" }])
+  session.meta.segments[0].durationMs = 1000
+  await session.pause()
+  await session.start()
+  await settle()
+  hear()
+  connections[1].emit([{ ...final("再见", 0, 400), speaker: "1" }])
+  await session.nameSpeakers([{ id: "1", from: 0, name: "林总" }])
+  assert.deepEqual(session.utterances.map((u) => session.speakerNameOf(u)), ["林总", undefined])
+  await session.stop()
+  assert.deepEqual(session.meta.voiceStarts, [0, 1000])
+
+  const plain = liveSession(t)
+  await plain.session.start()
+  await settle()
+  await plain.session.stop()
+  assert.equal(plain.session.meta.voiceStarts, undefined, "nothing to keep for a recognizer that labels no one")
+})
+
 test("a stream that takes hotwords while it runs is told at once, and one that takes none is left alone", async (t) => {
   const live = liveSession(t, { inPlace: true, speakers: true })
   await live.session.start()

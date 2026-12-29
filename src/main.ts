@@ -13,7 +13,7 @@ import type { MeetingSession } from "./meeting/session.ts"
 import { noteLang, transcriptFolder } from "./meeting/labels.ts"
 import { cardHeadingBefore, withCardHeadings } from "./meeting/noteSummary.ts"
 import { MeetingStore } from "./meeting/store.ts"
-import { formatClock } from "./meeting/types.ts"
+import { formatClock, type Utterance } from "./meeting/types.ts"
 import { DEFAULT_SETTINGS, llmConfig, loadSettings, storedSettings, type MeetingLiveSettings } from "./settings.ts"
 import { MeetingLiveSettingTab } from "./settingsTab.ts"
 import { JobBar } from "./ui/jobBar.ts"
@@ -23,6 +23,7 @@ import { JOB_LANGUAGE, parseJobBlock, removeJobBlock } from "./asr/jobBlock.ts"
 import type { FileAsrGet, FileAsrPost } from "./asr/fileAsr.ts"
 import { MeetingCard, parseBlockId, type CardHost } from "./ui/card.ts"
 import { ConsentModal, MinutesModal } from "./ui/modals.ts"
+import { SpeakersModal } from "./ui/speakersModal.ts"
 import { summaryMarkers } from "./ui/summaryMarkers.ts"
 import { markSummarySection } from "./ui/summaryPanel.ts"
 
@@ -195,6 +196,16 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
     await withLlmConsent((kinds) => this.ensureConsent(kinds), () => this.showMinutes(session))
   }
 
+  async openSpeakers(session: MeetingSession, u?: Utterance): Promise<void> {
+    const voice = u && session.voices.find((v) => v.lines.includes(u))
+    const names = [...new Set([...session.openGuesses.map((g) => g.name), ...(session.meta.speakers ?? []).map((s) => s.name), ...this.manager.namesElsewhere(session.id), ...(await session.noteNames())])].filter((n) => n !== session.meta.title)
+    new SpeakersModal(this.app, session, {
+      names,
+      focus: voice,
+      guess: () => withLlmConsent((kinds) => this.ensureConsent(kinds), () => session.guessSpeakers()),
+    }).open()
+  }
+
   private showMinutes(session: MeetingSession): void {
     new MinutesModal(this.app, session, {
       prompt: this.settings.minutesPrompt,
@@ -285,6 +296,7 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
     withSession("pause", t("cmd.pause"), "pause", (s) => s.pause(), (s) => s.status === "recording")
     withSession("stop", t("cmd.stop"), "square", (s) => s.stop(), (s) => ["recording", "paused", "interrupted"].includes(s.status))
     withSession("summarize", t("cmd.summarize"), "list", (s) => this.summarize(s), () => true)
+    withSession("speakers", t("cmd.speakers"), "users", (s) => this.openSpeakers(s), (s) => s.voices.length > 0)
     withSession("minutes", t("cmd.minutes"), "file-pen-line", (s) => this.openMinutes(s), (s) => s.utterances.length > 0)
     withSession("apply-corrections", t("cmd.applyCorrections"), "replace", async (s) => new Notice(t("notice.corrected", await s.correctTranscript())), (s) => s.utterances.length > 0)
     withSession("restore-recognized", t("cmd.restoreRecognized"), "undo-2", async (s) => new Notice(t("notice.restored", await s.restoreRecognized())), (s) => s.cleanedLines > 0)
