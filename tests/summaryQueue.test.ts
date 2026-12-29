@@ -72,10 +72,15 @@ test("each stage moves its topics on one board, which the next stage sees; the m
     // Its one new point is in the conclusion word for word, which then carries the time.
     `- **收入**：收入 3.2 亿元，毛利率 42% ${link("^t302000-305000|05:02")} ^m-1-t302000`,
     "",
+    "> [!meeting-more]- 收入 · 其余 1 条",
+    `> - 今年收入 3.2 亿元 ${link("^t1000-4000|00:01")}`,
+    "",
+    "^m-1-t1000",
+    "",
     "#### 其他主题",
-    `- **人员**：团队 ==30== 人 ${link("^t1000-4000|00:01")} ^m-1-t1000`,
+    `- **人员**：团队 ==30== 人 ${link("^t1000-4000|00:01")}`,
   ].join("\n")), live)
-  assert.match(live, /^### 收入\n\n- 今年收入 3\.2 亿元 \[\[/m, "what the replaced conclusion said and the new one does not stays, below")
+  assert.match(live, /^> \[!meeting-more\]- 收入 · 其余 1 条\n> - 今年收入 3\.2 亿元 \[\[/m, "what the replaced conclusion said and the new one does not stays, below")
   assert.match(live, /%% \/meeting-live-summary m-1 %%\n\n我的速记\n$/)
   assert.match(files["m/原始转写.md"], /^\[\[访谈#\^m-1-t1000\|00:00:01\]\] 今年收入/m)
   assert.match(files["m/原始转写.md"], /^\[\[访谈#\^m-1-t302000\|00:05:02\]\] 毛利率/m)
@@ -125,6 +130,56 @@ test("a grouping with too many topics is asked to merge them once; what comes ba
     assert.match(prompts.at(-1)!.at(-1)!.content, /There are 13 topics; merge/)
     assert.equal(session.meta.arrangement?.topics.length, headings)
   }
+})
+
+const LETTERS = "ABCDEFGHIJKLM"
+/** A meeting whose first stage brings 13 topics, one more than a reader takes in. */
+function crowded(reply: (messages: ChatMessage[]) => string) {
+  const topics = Array.from({ length: 13 }, (_, i) => ({ topic: `题${LETTERS[i]}`, text: `结论${LETTERS[i]}`, t: "00:00:01", points: [{ text: `要点${LETTERS[i]}`, t: "00:00:01" }] }))
+  const made = setup((messages) => (messages[0].content.startsWith("A meeting is running") || isArrange(messages) ? reply(messages) : messages[1].content.includes("(00:00:00–") ? JSON.stringify({ title: "", topics }) : '{"title":"","topics":[{"topic":"前两题","text":"新结论","t":"00:05:02","points":[]}]}'))
+  made.session.meta.status = "recording"
+  return made
+}
+
+test("too many topics are joined while the meeting runs, and arranged properly once it is over", async () => {
+  const { session, prompts, files } = crowded((messages) => (isArrange(messages) ? '{"topics":[{"topic":"全部","text":"","points":["p1"]}]}' : '{"topics":[{"topic":"前两题","text":"结论A；结论B","from":["t1","t2","t99"]},{"topic":"改名","text":"改写","from":["t3"]}]}'))
+  session.meta.summaries.pop()
+  await session.runQueue()
+  await settle()
+  assert.equal(prompts.length, 2)
+  assert.match(prompts[1][1].content, /^t1\. 题A: 结论A\nt2\. 题B: 结论B$/m)
+  assert.deepEqual([session.meta.arrangement?.interim, session.meta.arrangement?.topics.length, session.arrangeBacklog.length], [true, 12, 1])
+  const live = files["访谈.md"]
+  assert.match(live, /\*\*前两题\*\*：结论A；结论B/)
+  assert.match(live, /\*\*题C\*\*：结论C/, "a topic that joined no other keeps its name and wording")
+  for (const letter of LETTERS) assert.ok(live.includes(`要点${letter} `), letter)
+
+  session.meta.summaries.push(stage(2, 300_000, 302000))
+  await session.runQueue()
+  assert.equal(prompts.length, 3, "twelve are few enough")
+  assert.match(prompts[2][1].content, /^前两题 \(2 points\): 结论A；结论B$/m, "the next stage continues the joined topic")
+  session.meta.status = "ended"
+  await session.runQueue()
+  assert.equal(isArrange(prompts[3]), true)
+  assert.deepEqual([session.meta.arrangement?.interim, session.meta.arrangement?.stages, session.arrangeBacklog], [undefined, [1, 2], []])
+})
+
+test("a reply that joins nothing leaves the board, without an error; a meeting that ends meanwhile is still arranged", async () => {
+  for (const bad of ["抱歉", '{"topics":[{"topic":"a","text":"","from":["t1"]}]}']) {
+    const { session } = crowded(() => bad)
+    session.meta.summaries.pop()
+    await session.runQueue()
+    assert.equal(session.meta.arrangement, undefined)
+    assert.equal(session.arranging, false)
+  }
+  const { session, prompts } = crowded((messages) => {
+    if (isArrange(messages)) return '{"topics":[{"topic":"全部","text":"","points":["p1"]}]}'
+    session.meta.status = "ended"
+    return "抱歉"
+  })
+  session.meta.summaries.pop()
+  await session.runQueue()
+  assert.deepEqual([prompts.length, session.meta.arrangement?.stages, session.meta.arrangement?.interim], [3, [1], undefined])
 })
 
 test("a stage that comes up while the topics are arranged is summarized, and arranged after; nothing is arranged while recording", async () => {

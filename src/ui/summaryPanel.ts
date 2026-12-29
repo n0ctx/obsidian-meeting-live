@@ -6,17 +6,20 @@ import { isCardHeading, summaryRegions, type RegionSpan } from "../meeting/noteS
 // plus a word for where it sits. Nothing is wrapped around the Markdown, so block ids keep resolving to their own line.
 
 /**
- * Classes of the line `n` (0-based) of a region: the markers, and the blank lines next to them, fold away; the first and last
+ * Classes of the line `n` (0-based) of a region: the markers, the blank lines next to them and lines with only a block id fold away; the first and last
  * text line close the panel's top and bottom.
  */
-export function panelClasses(span: RegionSpan, n: number, blank: boolean): string[] {
-  if (n === span.start || n === span.end || (blank && (n < span.first || n > span.last))) return ["ml-sum-marker"]
+export function panelClasses(span: RegionSpan, n: number, blank: boolean, idLine = false): string[] {
+  if (n === span.start || n === span.end || idLine || (blank && (n < span.first || n > span.last))) return ["ml-sum-marker"]
   const classes = ["ml-sum"]
   if (n === span.first) classes.push("ml-sum-first")
   if (n === span.last) classes.push("ml-sum-last")
   if (blank) classes.push("ml-sum-gap")
   return classes
 }
+
+/** A line that only gives the block above it an id, as folded points have one. */
+export const ID_LINE = /^\^m-\d{8}-[a-z0-9]+-[st]\d+[ \t]*$/
 
 let cached: { text: string; spans: RegionSpan[] } | undefined
 
@@ -39,7 +42,8 @@ export function markSummarySection(el: HTMLElement, ctx: MarkdownPostProcessorCo
   }
   const span = regionsIn(info.text).find((s) => info.lineStart >= s.start && info.lineEnd <= s.end)
   if (!span) return
-  if (info.lineEnd <= span.start || info.lineStart >= span.end) {
+  const idOnly = info.lineStart === info.lineEnd && ID_LINE.test(info.text.split("\n", info.lineStart + 1)[info.lineStart])
+  if (info.lineEnd <= span.start || info.lineStart >= span.end || idOnly) {
     el.addClass("ml-sum-marker")
     return
   }

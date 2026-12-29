@@ -15,13 +15,13 @@ import { writeMinutes } from "../llm/contextGuard.ts"
 import { acceptFixes, buildCorrectionMessages, correctionTerms, noTerms, parseFixes } from "../llm/correction.ts"
 import { acceptPolish, buildPolishMessages, parsePolish } from "../llm/polish.ts"
 import { MIN_VOICE_LINES, acceptGuesses, buildGuessMessages, guessBudget, parseGuesses, pickLines } from "../llm/speakerGuess.ts"
-import { MAX_TOPICS, boardMarkdown, buildArrangeMessages, buildSummaryMessages, overviewMarkdown, parseArrangement, parseSummary, recheckFigures, summaryMarkdown, tooManyTopics, unverifiedNumbers, type LineAnchor } from "../llm/summary.ts"
+import { MAX_TOPICS, boardMarkdown, buildArrangeMessages, buildJoinMessages, buildSummaryMessages, overviewMarkdown, parseArrangement, parseJoins, parseSummary, recheckFigures, summaryMarkdown, tooManyTopics, unverifiedNumbers, type LineAnchor } from "../llm/summary.ts"
 import type { MeetingLiveSettings } from "../settings.ts"
 import { dueCutoff, uncovered } from "./schedule.ts"
 import { placeCardHeading, placeSummary, rewordedTodos } from "./noteSummary.ts"
 import { noteLang } from "./labels.ts"
 import { nameAt, nameContent, nameSpeakers, namedText, namesWithin, stretchOf, stretchStarts, voicesOf, withLegend, withNames, type Voice } from "./speakerNames.ts"
-import { acceptArrangement, isTopicStage, topicBoard, topicPieces, type BoardTopic } from "./topics.ts"
+import { acceptArrangement, isTopicStage, joinTopics, topicBoard, topicPieces, type BoardTopic } from "./topics.ts"
 import { meetingFile, movedPath, noteName, transcriptFileName, type MeetingStore } from "./store.ts"
 import { audioLine, blockId, gapLine, linkTranscript, parseTranscript, retextTranscript, utteranceLine } from "./transcriptFormat.ts"
 import { formatClock, formatDate, formatDateTime, totalDuration, type AudioFormat, type AudioSegment, type MeetingMeta, type SpeakerGuess, type SpeakerName, type SummaryPoint, type SummaryRecord, type TranscriptGap, type UsageKind, type Utterance } from "./types.ts"
@@ -782,11 +782,13 @@ export class MeetingSession extends Events {
     this.queueRunning = true
     try {
       // Records wait as pending, not failed, while consent is missing: nothing is lost, and they run once the user agrees.
+      let live: boolean
       do {
         for (let record = this.nextPending(); record && this.llmConsented; record = this.nextPending()) await this.runSummary(record)
-        await this.arrangeTopics()
-        // A stage may have been cut or retried while the topics were arranged.
-      } while (this.nextPending() && this.llmConsented)
+        live = this.isLive
+        await (live ? this.joinTopics() : this.arrangeTopics())
+        // A stage may have been cut or retried in the meantime, or the meeting may have ended.
+      } while ((this.nextPending() && this.llmConsented) || (live && !this.isLive))
     } catch (error) {
       // Callers start the queue and do not wait for it; what a record's own handling missed is logged, not an unhandled rejection.
       console.error("[meeting-live]", error)
@@ -891,9 +893,41 @@ export class MeetingSession extends Events {
     }
   }
 
+  /** Stages regrouped after the meeting; topics joined while it ran do not count. */
+  private get arrangedStages(): Set<number> {
+    return new Set(this.meta.arrangement?.interim ? [] : this.meta.arrangement?.stages)
+  }
+
+  /**
+   * Has the model join related topics once there are more than a reader can take in while listening. It only says which belong
+   * together. Without a usable reply the board stays as it is, and the next stage asks again.
+   */
+  private async joinTopics(): Promise<void> {
+    const before = this.meta.arrangement
+    const board = topicBoard(this.meta.summaries, before)
+    const llm = this.llmFor("overview")
+    if (board.length <= MAX_TOPICS || this.nextPending() || llm.problem || !this.llmConsented) return
+    this.arranging = true
+    this.trigger("summary")
+    const stages = this.meta.summaries.filter(isTopicStage).map((s) => s.index)
+    try {
+      const joins = parseJoins(await llm.complete(buildJoinMessages(this.meta.title, board), { json: true }))
+      const joined = joins && joinTopics(joins, board, (text, sources) => unverifiedNumbers(text, sources.join("\n")).length === 0)
+      // A stage summarized anew in the meantime took the arrangement back; the topics joined here may be gone.
+      if (joined && this.meta.arrangement === before) this.meta.arrangement = { stages, ...joined, interim: true, createdAt: new Date().toISOString(), model: llm.model }
+    } catch (error) {
+      console.warn("[meeting-live] joining the summary's topics failed; they stay as they are", error)
+    } finally {
+      this.arranging = false
+      this.trigger("summary")
+      await this.saveNow()
+      void this.publishSummary()
+    }
+  }
+
   /** Stages whose points are still where the meeting put them, not regrouped. */
   get arrangeBacklog(): SummaryRecord[] {
-    const arranged = new Set(this.meta.arrangement?.stages ?? [])
+    const arranged = this.arrangedStages
     return this.meta.summaries.filter((s) => isTopicStage(s) && s.content!.paragraphs.length > 0 && !arranged.has(s.index))
   }
 
@@ -972,7 +1006,14 @@ export class MeetingSession extends Events {
       claim(t, id)
       return id
     }
-    const topics = boardMarkdown(board, link, lang, pointAnchor, this.isLive ? done.at(-1) : undefined)
+    /** Points folded away together share one id: it is what a link can lead to. */
+    const foldAnchor = (points: SummaryPoint[]) => {
+      const times = points.flatMap((p) => (p.t === undefined || cited.has(Math.round(p.t)) ? [] : [Math.round(p.t)]))
+      const id = times.length ? `${this.id}-t${times[0]}` : undefined
+      for (const t of times) claim(t, id)
+      return id
+    }
+    const topics = boardMarkdown(board, link, lang, { one: pointAnchor, fold: foldAnchor }, this.isLive ? done.at(-1) : undefined)
     for (const s of wording.filter(isTopicStage)) {
       const own = s.utterances.filter((ms) => cited.has(ms)).sort((a, b) => a - b)
       for (const ms of s.utterances) {
@@ -1004,7 +1045,7 @@ export class MeetingSession extends Events {
     const word = (text: string) => nameSpeakers(text, names)
     const arrangement = this.meta.arrangement && { ...this.meta.arrangement, topics: this.meta.arrangement.topics.map((a) => ({ ...a, topic: word(a.topic), text: word(a.text) })) }
     const board = topicBoard(stages, arrangement)
-    const arranged = new Set(this.meta.arrangement?.stages)
+    const arranged = this.arrangedStages
     const moved = (b: BoardTopic) => (arranged.has(b.last) ? 0 : b.last)
     return board.sort((a, b) => moved(b) - moved(a))
   }

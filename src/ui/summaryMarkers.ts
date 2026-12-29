@@ -3,7 +3,7 @@ import { RangeSetBuilder } from "@codemirror/state"
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view"
 import { editorLivePreviewField } from "obsidian"
 import { isCardHeading, summaryRegions, type RegionSpan } from "../meeting/noteSummary.ts"
-import { panelClasses } from "./summaryPanel.ts"
+import { ID_LINE, panelClasses } from "./summaryPanel.ts"
 
 // Live Preview shows the summary region as the panel it is (a sibling of the meeting card, see the "Summary panel" section of
 // styles.css): every line of the region gets classes saying where it sits, the marker lines fold away, and the block ids that
@@ -39,7 +39,7 @@ function build(view: EditorView, cache: { doc?: Text; spans: RegionSpan[] }): De
       const n = line.number - 1
       const span = spans.find((s) => n >= s.start && n <= s.end)
       if (!span) continue
-      const classes = panelClasses(span, n, line.text.trim() === "")
+      const classes = panelClasses(span, n, line.text.trim() === "", ID_LINE.test(line.text))
       builder.add(line.from, line.from, Decoration.line({ class: classes.join(" ") }))
       const revealed = selection.some((r) => r.from <= line.to && r.to >= line.from)
       const anchor = revealed || n === span.start || n === span.end ? null : ANCHOR.exec(line.text)

@@ -322,8 +322,9 @@ The card's surface and border with a 15px state icon (olive while running, red w
 ### Summary Panel
 The AI summary in the note, a sibling of the card: same ground, hairline, 8px corners and 18px gutter, quiet ink for body text and `ink-3` for the header, foot, labels and times. It is plain Markdown dressed by classes alone (`ml-sum`), in Live Preview and in reading view.
 - **Header and foot:** one 12px `ink-3` line each, the header above the list of topics, the foot (the AI notice) at the end.
-- **Topics at a glance:** one bullet per topic, its name in bold and its conclusion after it. While the meeting runs, the topics just updated come first with their new points nested under them; the two groups have 11.5px / 500 `ink-3` labels.
-- **Topic:** a hairline, then a 15px / 600 name, the conclusion as a line of text (only once the meeting is over), and the points as bullets, each with a mono 11px time. A topic that is a single statement stays in the list above.
+- **Topics at a glance:** one bullet per topic, its name in bold and its conclusion after it. While the meeting runs, the topics just updated come first with at most five new points nested under them; every other topic is one row that unfolds into its points; the two groups have 11.5px / 500 `ink-3` labels.
+- **Topic:** a hairline, then a 15px / 600 name, the conclusion as a line of text (only once the meeting is over), and its two or three key points as bullets, each with a mono 11px time. The rest is folded. A topic that is a single statement stays in the list above.
+- **Folded points:** an Obsidian callout of the type `meeting-more`, stripped to a 12px chevron and a line of text: the topic with its conclusion at 14px, or only a count ("7 more") at 12px in `ink-3`. Without the plugin it is an ordinary folded callout.
 - **Older meetings:** summaries from before 1.2 keep their layout: a one-line-per-topic overview with to-dos and open questions, then the stages as prose.
 - **Emphasis:** only the topic is bold; only a figure the transcript does not contain takes the amber wash and `warn` ink.
 - **Theme:** the theme's variables for text, headings, links, highlight and checkboxes are pinned inside the panel, so no theme changes its look.

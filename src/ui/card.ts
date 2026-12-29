@@ -369,12 +369,13 @@ export class MeetingCard extends MarkdownRenderChild {
         chips.push({ icon: session.asrState === "live" ? "audio-lines" : session.asrState === "failed" || session.asrState === "reconnecting" ? "wifi-off" : "captions", text, tone, title: session.asrDetail })
       }
       if (!session.llmProblem && session.status === "recording" && this.host.settings.autoSummary) {
-        const running = session.meta.summaries.some((s) => s.status === "running")
+        const running = session.arranging || session.meta.summaries.some((s) => s.status === "running")
         chips.push({ icon: running ? "list" : "timer", text: running ? t("card.chip.summarizing") : t("card.chip.nextSummary", formatClock(Math.max(0, session.nextSummaryInMs))), tone: running ? "busy" : "idle" })
       }
       if (!session.llmProblem) {
         const failed = session.meta.summaries.filter((s) => s.status === "failed").length
         if (failed) chips.push({ icon: "triangle-alert", text: failed > 1 ? t("card.chip.summariesFailed", failed) : t("card.chip.summaryFailed"), tone: "warn" })
+        else if (session.arranging && !session.isLive) chips.push({ icon: "list", text: t("card.chip.arranging"), tone: "busy" })
         else if (session.meta.arrangement?.error && !session.arranging) chips.push({ icon: "triangle-alert", text: t("card.chip.arrangeFailed"), tone: "warn" })
       }
       const guesses = session.isLive ? 0 : session.openGuesses.length

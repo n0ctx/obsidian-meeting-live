@@ -182,13 +182,19 @@ async function chatOnce(config: LlmConfig, messages: ChatMessage[], post: HttpPo
   return text
 }
 
+const garbled = (text: string) => text.includes("\uFFFD")
+
 /**
  * Asking for a JSON reply is an optimization, never a requirement: a service that rejects it (HTTP 400) or answers
  * with blank content (which DeepSeek documents for JSON output) is asked again without it.
  */
 export async function chat(config: LlmConfig, messages: ChatMessage[], post: HttpPost, options: CompleteOptions = {}): Promise<string> {
   try {
-    return await chatOnce(config, messages, post, options)
+    const text = await chatOnce(config, messages, post, options)
+    if (!garbled(text) || messages.some((m) => garbled(m.content))) return text
+    // Some services break a character in two while putting the reply together ("大��"). What is lost cannot be told from the reply.
+    const again = await chatOnce(config, messages, post, options).catch(() => text)
+    return garbled(again) ? text : again
   } catch (error) {
     if (error instanceof ChatError && jsonRequested(config, options) && (error.status === 400 || error.empty)) return chatOnce(config, messages, post, { ...options, json: false })
     throw error

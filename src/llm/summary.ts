@@ -1,7 +1,7 @@
 import { tr, uiLang, type Lang } from "../i18n/index.ts"
 import { hasSpeakers, labelledText, labelPattern, speakerName } from "../meeting/speakers.ts"
 import { formatClock, parseClock, type MeetingMeta, type SummaryContent, type SummaryParagraph, type SummaryPoint, type SummaryRecord, type Utterance } from "../meeting/types.ts"
-import { sameTopic, shownPoints, topicPieces, type BoardTopic, type ProposedTopic } from "../meeting/topics.ts"
+import { MAX_KEY, isConclusion, sameTopic, shownPoints, topicPieces, type BoardTopic, type Piece, type ProposedJoin, type ProposedTopic } from "../meeting/topics.ts"
 import type { ChatMessage } from "./client.ts"
 import { spokenNumbers } from "./spokenNumbers.ts"
 
@@ -14,7 +14,7 @@ const STAGE_CONTRACT = `You keep the summary of a meeting while it runs. It is a
 Each transcript line starts with a [timestamp]. Report only what the "Current stage" transcript says. The board and the previous stage are context: do not repeat what they already contain.
 
 How to report:
-- One entry per topic that moved, usually one to three. When it continues a topic on the board, copy that topic's name exactly. Start a new topic for a new subject, and also when a topic already has more than ten points and this is a separate matter within it. Otherwise keep to the topics there are: a board of more than about twelve cannot be taken in at a glance. Give a new topic a name of two to eight words (at most 12 Chinese characters) that says what the matter is, not what kind of talk it was.
+- One entry per topic that moved, usually one to three. When it continues a topic on the board, copy that topic's name exactly. Start a new topic for a new subject, and also when a topic already has more than ten points and this is a separate matter within it. Otherwise keep to the topics there are: a board of more than about twelve cannot be taken in at a glance. Give a new topic a name of two to eight words (at most 12 Chinese characters) that says what the matter is, not what kind of talk it was. Leave out what the whole meeting is about: in a meeting on heat pumps, "Subsidies", not "Heat pump subsidies".
 - "text" is the conclusion: one sentence of at most 40 Chinese characters or 25 words, stating where the whole topic stands now: it replaces the conclusion on the board, so what still holds there stays in it. If one sentence cannot cover both, the new matter is a topic of its own. State the answer, amount, decision or status itself. Never describe the conversation: not "they discussed payment terms", but "First payment is 30%, the rest after acceptance".
 - "points" are what is new in this stage: usually two or three, up to five when much was said, each one fact in at most 40 Chinese characters or 25 words. Together they keep every fact, figure, date, reason, condition and exception that a reader would miss. Do not repeat the conclusion. When the stage adds a single fact, put it in "text" and leave "points" empty.
 - Put a condition or exception in the same sentence as what it limits.
@@ -38,20 +38,35 @@ Output one JSON object only, no code fences:
 
 /** How many topics a reader can take in at a glance; a meeting with more matters has them grouped wider. */
 export const MAX_TOPICS = 12
+/** How many are left when a running meeting's board is joined: few enough that it does not happen again with the next stage. */
+const JOIN_TO = 8
 
 const ARRANGE_CONTRACT = `A meeting is over. Its points were noted down by topic while it ran, so topics may overlap, be split up, or hold points that belong elsewhere. Put them in the order that a colleague who was not there can read once and understand.
 
 - Group the points by matter. Merge topics about the same or closely related matters; examples and cases go under the matter they illustrate. At most ${MAX_TOPICS} topics, however long the meeting: usually five to ten.
 - Order topics by how much they matter to the outcome of the meeting, not by when they came up; keep related ones next to each other. Side matters go last.
-- Give every topic a name of two to eight words (at most 12 Chinese characters) that lets a reader find the matter.
+- Give every topic a name of two to eight words (at most 12 Chinese characters) that lets a reader find the matter, without what the whole meeting is about.
 - "text" is the topic's conclusion: one short sentence of at most 35 Chinese characters or 22 words with the one thing to know about the matter: where it stood at the end of the meeting. The points below it hold the rest, so do not list them. Later points override earlier ones. State the answer, amount, decision or status itself, with the condition that limits it; do not describe the conversation.
 - Use only what the points under that topic say, and only figures that appear in them, written the same way. Keep proposals, plans and expectations marked as such. Add no remarks such as "unclear" or "to be verified".
 - "points" lists the ids of the points that belong to the topic. Use every id exactly once. Do not rewrite points.
+- "key" lists the two or three of those ids that a reader who reads no others needs most: the decisive figure, the reason, the condition or the exception behind the conclusion. Not one that only repeats the conclusion, and no two that say the same.
 - Speaker labels (the word for speaker and a number) stay exactly as given.
 - Write in the same language as the points.
 
 Output one JSON object only, no code fences:
-{"topics":[{"topic":"","text":"","points":["p1","p2"]}]}`
+{"topics":[{"topic":"","text":"","points":["p1","p2","p3","p4"],"key":["p1","p4"]}]}`
+
+const JOIN_CONTRACT = `A meeting is running, and the board of its topics has grown too long to take in at a glance. Join topics that are about the same or closely related matters, so that about ${JOIN_TO} remain.
+
+- Join what a reader would look for in one place. A topic that belongs with no other stays alone.
+- "from" lists the ids of the topics that make up the entry. Use every id exactly once.
+- "topic" is the name: two to eight words (at most 12 Chinese characters), without what the whole meeting is about. Readers remember the names on the board, so keep one of them when it fits the whole.
+- "text" is where the joined matter stands now: one sentence of at most 40 Chinese characters or 25 words that covers all its parts. Use only what their conclusions say, and only figures that appear in them, written the same way. State the matter itself; do not describe the conversation.
+- For a topic that stays alone, copy its name and leave "text" empty.
+- Write in the same language as the topics.
+
+Output one JSON object only, no code fences:
+{"topics":[{"topic":"","text":"","from":["t1","t2"]}]}`
 
 /** One transcript line as the model reads it; a speaker is named in `lang` in front of the text. */
 export function transcriptLine(u: Utterance, lang: Lang = uiLang()): string {
@@ -143,6 +158,14 @@ export function buildArrangeMessages(title: string, focus: string, board: BoardT
   }
 }
 
+/** Asks which topics of a running meeting's board belong together; "t1" is the first on it. */
+export function buildJoinMessages(title: string, board: BoardTopic[]): ChatMessage[] {
+  return [
+    { role: "system", content: JOIN_CONTRACT },
+    { role: "user", content: [`Meeting: ${title}`, "", ...board.map((entry, i) => `t${i + 1}. ${entry.topic}: ${entry.conclusion.text}`)].join("\n") },
+  ]
+}
+
 /** The follow-up turn when the reply has too many topics to take in at a glance. */
 export function tooManyTopics(count: number): ChatMessage {
   return { role: "user", content: `There are ${count} topics; merge related ones into at most ${MAX_TOPICS}, with a conclusion for each. Use every id exactly once. Same JSON shape.` }
@@ -153,10 +176,27 @@ export function parseArrangement(text: string, ids: Map<string, string>): Propos
   try {
     const data = extractJson(text) as Record<string, unknown>
     if (!Array.isArray(data.topics)) return undefined
+    const refs = (list: unknown) => (Array.isArray(list) ? (list as unknown[]) : []).map((p) => ids.get(str(p).toLowerCase()) ?? "").filter(Boolean)
     return records(data.topics).map((r) => ({
       topic: str(r.topic),
       text: str(r.text).replace(/。$/, ""),
-      points: (Array.isArray(r.points) ? (r.points as unknown[]) : []).map((p) => ids.get(str(p).toLowerCase()) ?? "").filter(Boolean),
+      points: refs(r.points),
+      key: refs(r.key),
+    }))
+  } catch {
+    return undefined
+  }
+}
+
+/** Which topics a reply puts together; undefined when it cannot be read. */
+export function parseJoins(text: string): ProposedJoin[] | undefined {
+  try {
+    const data = extractJson(text) as Record<string, unknown>
+    if (!Array.isArray(data.topics)) return undefined
+    return records(data.topics).map((r) => ({
+      topic: str(r.topic),
+      text: str(r.text).replace(/。$/, ""),
+      from: (Array.isArray(r.from) ? (r.from as unknown[]) : []).map((id) => Number(/^t(\d+)$/i.exec(str(id))?.[1]) - 1).filter((i) => i >= 0),
     }))
   } catch {
     return undefined
@@ -411,36 +451,69 @@ export interface FreshStage {
   endMs: number
 }
 
+/** Block ids for the board's lines: `one` for a line of its own, `fold` for points folded away together, which share the id of their block. */
+export interface BoardAnchors {
+  one: (point: SummaryPoint) => string | undefined
+  fold: (points: SummaryPoint[]) => string | undefined
+}
+
+/** Most new points under a topic just updated; a stage is asked for no more than this. */
+const MAX_NEW = 5
+
+/** The kind of callout that holds folded points. Without the plugin Obsidian shows it as an ordinary folded note. */
+export const FOLD_CALLOUT = "meeting-more"
+
 /**
- * The board as note text: first every topic in a line with where it stands, then the points topic by topic. While the meeting runs
- * (`fresh`) the topics just updated lead that list with their new points right under them; afterwards each topic below repeats its
- * conclusion, so it can be read on its own. Every point is written once.
+ * The board as note text, short enough to take in at a glance, with every point behind it. While the meeting runs (`fresh`) the
+ * topics just updated lead with their new points; every other topic is one row that unfolds into its points. Afterwards every topic
+ * is listed in a line, then has a section with its conclusion and its key points, the rest folded. Every point is written once.
  */
-export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, anchor: (point: SummaryPoint) => string | undefined, fresh?: FreshStage): string {
+export function boardMarkdown(board: BoardTopic[], link: TimeLink, lang: Lang, anchors: BoardAnchors, fresh?: FreshStage): string {
   const name = (entry: BoardTopic) => entry.topic || tr(lang, "note.otherTopic")
-  const line = (point: SummaryPoint) => anchored(`- ${pointMarkdown(point, link)}`, anchor(point))
-  const shown = new Map(board.map((entry) => [entry, shownPoints(entry)] as const))
-  const isNew = (entry: BoardTopic, piece: BoardTopic["points"][number]) => !!fresh && entry.last === fresh.index && piece.stage === fresh.index
-  // The points carry the times; the conclusion gives its own when no point of its stage, or none at all, stands under it.
-  const conclusion = (entry: BoardTopic) => {
-    const points = shown.get(entry)!
-    const alone = fresh && entry.last === fresh.index ? !points.some((p) => isNew(entry, p)) : points.length === 0
-    return alone ? anchored(pointMarkdown(entry.conclusion, link), anchor(entry.conclusion)) : pointText(entry.conclusion)
+  const line = (piece: Piece) => anchored(`- ${pointMarkdown(piece.point, link)}`, anchors.one(piece.point))
+  const headline = (entry: BoardTopic, text: string) => `**${name(entry)}**${tr(lang, "note.topicSep")}${text}`
+  /** A conclusion with a time of its own, for a topic without points that carry one. */
+  const alone = (entry: BoardTopic) => anchored(pointMarkdown(entry.conclusion, link), anchors.one(entry.conclusion))
+  const fold = (label: string, pieces: Piece[]) => {
+    const id = anchors.fold(pieces.map((p) => p.point))
+    // An id inside a callout leads nowhere, so the callout has one; it has to stand on a line of its own.
+    return [`> [!${FOLD_CALLOUT}]- ${label}`, ...pieces.map((p) => `> - ${pointMarkdown(p.point, link)}`), "", ...(id ? [`^${id}`, ""] : [])]
   }
-  const indexed = !!fresh || board.length > 2
-  const indexLines = (entries: BoardTopic[]) =>
-    entries.flatMap((entry) => [`- **${name(entry)}**${tr(lang, "note.topicSep")}${conclusion(entry)}`, ...shown.get(entry)!.filter((p) => isNew(entry, p)).map((p) => `    ${line(p.point)}`)])
   const out: string[] = []
-  const updated = board.filter((entry) => fresh && entry.last === fresh.index)
-  if (updated.length) {
-    out.push(`#### ${tr(lang, "note.justNow")} · ${formatClock(fresh!.startMs)}–${formatClock(fresh!.endMs)}`, ...indexLines(updated), "")
+  if (fresh) {
+    const updated = board.filter((entry) => entry.last === fresh.index)
+    if (updated.length) out.push(`#### ${tr(lang, "note.justNow")} · ${formatClock(fresh.startMs)}–${formatClock(fresh.endMs)}`)
+    for (const entry of updated) {
+      const points = shownPoints(entry)
+      // A conclusion already replaced is not news, and topics joined just now would bring all their points at once.
+      const now = points.filter((p) => p.stage === fresh.index && !isConclusion(p.ref)).slice(-MAX_NEW)
+      const before = points.filter((p) => !now.includes(p))
+      out.push(`- ${headline(entry, now.length ? pointText(entry.conclusion) : alone(entry))}`, ...now.map((p) => `    ${line(p)}`), "")
+      if (before.length) out.push(...fold(tr(lang, "note.pointsMore", name(entry), before.length), before))
+    }
     const others = board.filter((entry) => !updated.includes(entry))
-    if (others.length) out.push(`#### ${tr(lang, "note.otherTopics")}`, ...indexLines(others), "")
-  } else if (indexed) out.push(...indexLines(board), "")
+    if (updated.length && others.length) out.push(`#### ${tr(lang, "note.otherTopics")}`)
+    let listed = false
+    for (const entry of others) {
+      const points = shownPoints(entry)
+      // Rows of either kind keep apart, or Obsidian takes a row for part of the callout above it.
+      if (points.length) out.push(...(listed ? [""] : []), ...fold(headline(entry, pointText(entry.conclusion)), points))
+      else out.push(`- ${headline(entry, alone(entry))}`)
+      listed = points.length === 0
+    }
+    if (listed) out.push("")
+    return out.join("\n")
+  }
+  const indexed = board.length > 2
+  if (indexed) out.push(...board.map((entry) => `- ${headline(entry, shownPoints(entry).length ? pointText(entry.conclusion) : alone(entry))}`), "")
   for (const entry of board) {
-    const points = shown.get(entry)!.filter((p) => !isNew(entry, p))
+    const points = shownPoints(entry)
     if (indexed && points.length === 0) continue
-    out.push(`### ${name(entry)}`, "", ...(fresh ? [] : [conclusion(entry), ""]), ...points.map((p) => line(p.point)), ...(points.length ? [""] : []))
+    // Folding a single point away saves no room.
+    const key = points.length <= MAX_KEY + 1 ? points : points.filter((p) => entry.key?.includes(p.ref))
+    const rest = points.filter((p) => !key.includes(p))
+    out.push(`### ${name(entry)}`, "", points.length ? pointText(entry.conclusion) : alone(entry), "", ...key.map(line), ...(key.length ? [""] : []))
+    if (rest.length) out.push(...fold(tr(lang, key.length ? "note.pointsRest" : "note.points", rest.length), rest))
   }
   return out.join("\n")
 }

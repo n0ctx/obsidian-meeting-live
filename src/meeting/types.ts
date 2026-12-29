@@ -76,10 +76,14 @@ export interface TopicArrangement {
     text: string
     t?: number
     unverified: string[]
-    /** The one point the topic consists of, when its text is that point. */
+    /** The piece its text is, word for word, when it was not written while arranging. */
     ref?: string
     points: string[]
+    /** The few of its points to show when the rest is folded away. */
+    key?: string[]
   }[]
+  /** Topics only joined while the meeting ran, because there were too many; the grouping proper is still to come. */
+  interim?: boolean
   /** Why the latest attempt failed; the grouping before it stays. */
   error?: string
   createdAt?: string

@@ -101,10 +101,10 @@ const live = (status: "recording" | "ended", arrangement?: TopicArrangement) => 
 const shown = (s: ReturnType<typeof live>) => s.session.noteSummary().markdown.replace(/ \[\[[^\]]*\]\]| \^m-[\w-]+$/gm, "").split("\n").filter(Boolean).slice(1, -1)
 
 test("while the meeting runs the topics just talked about lead with their new points; the older points follow by topic", () => {
-  assert.deepEqual(shown(live("recording")), ["#### 刚更新 · 00:00–00:30", "- **渠道**：渠道进展顺利", "    - 三家已签约", "#### 其他主题", "- **预算**：收入 3 亿", "### 渠道", "- 渠道待定"])
+  assert.deepEqual(shown(live("recording")), ["#### 刚更新 · 00:00–00:30", "- **渠道**：渠道进展顺利", "    - 三家已签约", "> [!meeting-more]- 渠道 · 其余 1 条", "> - 渠道待定", "^m-20261027-abc123-t9100", "#### 其他主题", "- **预算**：收入 3 亿"])
   const quiet = live("recording")
   quiet.session.meta.summaries.push(reports(3))
-  assert.deepEqual(shown(quiet), ["- **渠道**：渠道进展顺利", "- **预算**：收入 3 亿", "### 渠道", "- 渠道待定", "- 三家已签约"], "nothing new: every point is in its place")
+  assert.deepEqual(shown(quiet), ["> [!meeting-more]- **渠道**：渠道进展顺利", "> - 渠道待定", "> - 三家已签约", "^m-20261027-abc123-t9100", "- **预算**：收入 3 亿"], "nothing new: every point is in its place")
 })
 
 test("afterwards the conclusions come first, then each topic with its conclusion and points, as arranged", () => {
@@ -116,6 +116,29 @@ test("afterwards the conclusions come first, then each topic with its conclusion
   assert.deepEqual(shown(live("ended", { stages: [1, 2], topics })), ["- **收入**：收入 3 亿", "- **渠道**：渠道已通", "- **签约**：渠道进展顺利", "### 渠道", "渠道已通", "- 渠道待定", "- 三家已签约"])
   assert.deepEqual(shown(live("ended", { stages: [1, 2], topics: topics.slice(0, 2) })), ["### 收入", "收入 3 亿", "### 渠道", "渠道已通", "- 渠道待定", "- 三家已签约"], "two topics need no list of their own")
   assert.deepEqual(shown(live("recording", { stages: [1], topics: topics.slice(0, 1) })).slice(0, 5), ["#### 刚更新 · 00:00–00:30", "- **渠道**：渠道进展顺利", "    - 三家已签约", "#### 其他主题", "- **收入**：收入 3 亿"], "resumed: what is new since then moves up")
+})
+
+test("afterwards a topic shows its key points and folds the others; without a choice all are folded", () => {
+  const points = Array.from({ length: 6 }, (_, i): [string, number] => [`要点${i + 1}`, 1000 * (i + 1)])
+  const proposed = { topic: "付款", text: "分三期", points: points.map((_, i) => `1.0.${i}`) }
+  const stages = [reports(1, ["付款", "分三期付清", 7000, ...points])]
+  const note = (key: string[]) => {
+    const accepted = acceptArrangement([{ ...proposed, key }], topicBoard(stages), trusted)!
+    const { markdown, anchors } = fakeSession({ meta: { ...meetingMeta(), overview: undefined, status: "ended", summaries: stages, arrangement: { stages: [1], ...accepted } } }).session.noteSummary()
+    const lines = markdown.replace(/ \d\d:\d\d(?= \^|$)| \^m-[\w-]+$/gm, "").split("\n").filter(Boolean).slice(1, -1)
+    return { lines, anchors }
+  }
+  const chosen = note(["1.0.4", "1.0.1", "1.0.1", "9.9", "1.0.2", "1.0.5"])
+  assert.deepEqual(chosen.lines, ["### 付款", "分三期", "- 要点2", "- 要点3", "- 要点5", "> [!meeting-more]- 其余 4 条", "> - 要点1", "> - 要点4", "> - 要点6", "> - 分三期付清", "^m-20261027-abc123-t1000"])
+  assert.deepEqual([1000, 2000, 4000, 6000].map((t) => chosen.anchors.get(t)?.split("-").at(-1)), ["t1000", "t2000", "t1000", "t1000"], "folded points are reached through their block")
+  assert.deepEqual(note([]).lines.slice(0, 3), ["### 付款", "分三期", "> [!meeting-more]- 7 条要点"])
+})
+
+test("of the topics just updated only the latest new points stand open", () => {
+  const stages = [reports(1, ["付款", "分三期", 100, ...Array.from({ length: 7 }, (_, i): [string, number] => [`要点${i + 1}`, 1000 * (i + 1)])])]
+  const lines = fakeSession({ meta: { ...meetingMeta(), overview: undefined, status: "recording", summaries: stages } }).session.noteSummary().markdown.split("\n")
+  assert.deepEqual(lines.filter((l) => l.startsWith("    - ")).map((l) => l.slice(6, 9)), ["要点3", "要点4", "要点5", "要点6", "要点7"])
+  assert.ok(lines.includes("> [!meeting-more]- 付款 · 其余 2 条"))
 })
 
 test("every transcript line links to a block in the note: the point citing it, else the one before it", () => {
@@ -135,7 +158,7 @@ test("a meeting begun before 1.2 and resumed keeps its old summary below the new
   const { markdown, anchors } = fakeSession({ meta }).session.noteSummary()
   assert.ok(markdown.indexOf("#### 刚更新") < markdown.indexOf("#### 待办"))
   assert.match(markdown, /- \[ \] 补数据/)
-  const ids = [...markdown.matchAll(/ \^(m-[\w-]+)$/gm)].map((m) => m[1])
+  const ids = [...markdown.matchAll(/(?:^| )\^(m-[\w-]+)$/gm)].map((m) => m[1])
   assert.equal(new Set(ids).size, ids.length)
   for (const id of anchors.values()) assert.ok(ids.includes(id), id)
 })

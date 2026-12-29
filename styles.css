@@ -1300,7 +1300,8 @@
    set here whatever the theme says; the theme's variables are pinned inside it so a theme's headings, bold, links, highlights
    and checkboxes cannot reach in. */
 
-.ml-sum {
+.ml-sum,
+.cm-callout:has(.callout[data-callout="meeting-more"]) {
   --ml-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
   --ml-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --ml-radius: 8px;
@@ -1360,7 +1361,8 @@
   text-align: left;
 }
 
-.ml-sum ::selection { background: var(--ml-select); color: inherit; }
+.ml-sum ::selection,
+.cm-callout:has(.callout[data-callout="meeting-more"]) ::selection { background: var(--ml-select); color: inherit; }
 
 .ml-sum.ml-sum-first {
   margin-top: 0.6em;
@@ -1411,13 +1413,15 @@
 }
 
 /* Emphasis is spent on one thing: the topic. */
-.ml-sum :is(strong, .cm-strong) {
+.ml-sum :is(strong, .cm-strong),
+.cm-callout:has(.callout[data-callout="meeting-more"]) :is(strong, .cm-strong) {
   color: var(--ml-ink);
   font-weight: 600;
 }
 
 /* Times: small, muted, monospace, in a fixed width of digits. */
-.ml-sum :is(a.internal-link, .cm-hmd-internal-link, .cm-hmd-internal-link *) {
+.ml-sum :is(a.internal-link, .cm-hmd-internal-link, .cm-hmd-internal-link *),
+.cm-callout:has(.callout[data-callout="meeting-more"]) :is(a.internal-link, .cm-hmd-internal-link, .cm-hmd-internal-link *) {
   color: var(--ml-ink-3);
   font-family: var(--ml-mono);
   font-size: 11px;
@@ -1427,17 +1431,70 @@
 }
 
 .ml-sum :is(a.internal-link, .cm-hmd-internal-link):hover,
-.ml-sum :is(a.internal-link, .cm-hmd-internal-link):hover * { color: var(--ml-ink); text-decoration: none; }
+.cm-callout:has(.callout[data-callout="meeting-more"]) :is(a.internal-link, .cm-hmd-internal-link):hover,
+.ml-sum :is(a.internal-link, .cm-hmd-internal-link):hover *,
+.cm-callout:has(.callout[data-callout="meeting-more"]) :is(a.internal-link, .cm-hmd-internal-link):hover * { color: var(--ml-ink); text-decoration: none; }
+
+/* Folded points: a quiet row with a chevron, in the panel's text, that opens into the points. In Live Preview a callout is a widget of
+   its own beside the lines, so it takes the panel's look here (:has) instead of from a class. */
+.callout[data-callout="meeting-more"].callout {
+  --callout-color: var(--ml-ink-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  mix-blend-mode: normal;
+  box-shadow: none;
+}
+
+.callout[data-callout="meeting-more"].callout > .callout-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 1px 0;
+  color: var(--ml-ink);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.callout[data-callout="meeting-more"].callout > .callout-title > .callout-icon { display: none; }
+
+.callout[data-callout="meeting-more"].callout > .callout-title > .callout-title-inner {
+  color: inherit;
+  font-weight: 400;
+}
+
+/* A row without a topic's name only says how many points there are. */
+.callout[data-callout="meeting-more"].callout:not(:has(> .callout-title strong)) > .callout-title {
+  color: var(--ml-ink-3);
+  font-size: 12px;
+}
+
+.callout[data-callout="meeting-more"].callout > .callout-title > .callout-fold {
+  order: -1;
+  width: 14px;
+  height: 1.7em;
+  padding: 0;
+  color: var(--ml-ink-3);
+}
+
+.callout[data-callout="meeting-more"].callout > .callout-title > .callout-fold svg { width: 12px; height: 12px; }
+.callout[data-callout="meeting-more"].callout > .callout-title:hover > .callout-fold { color: var(--ml-ink); }
+.callout[data-callout="meeting-more"].callout > .callout-content { padding: 0; background: none; }
+.callout[data-callout="meeting-more"].callout > .callout-content > ul { margin: 0; }
 
 /* Only a figure the transcript does not contain is marked, in the card's warning colours. */
-.ml-sum :is(mark, .cm-highlight) {
+.ml-sum :is(mark, .cm-highlight),
+.cm-callout:has(.callout[data-callout="meeting-more"]) :is(mark, .cm-highlight) {
   padding: 0 3px;
   border-radius: 3px;
   background: var(--ml-warn-wash);
   color: var(--ml-warn);
 }
 
-.ml-sum :is(mark, .cm-highlight) * { color: inherit; }
+.ml-sum :is(mark, .cm-highlight) *,
+.cm-callout:has(.callout[data-callout="meeting-more"]) :is(mark, .cm-highlight) * { color: inherit; }
 
 /* Marker lines, and the blanks beside them, take no room; with the cursor on one it shows as written. */
 .ml-sum-marker:not(.cm-active) {
@@ -1459,6 +1516,9 @@
   font-size: 0;
   line-height: 8px;
 }
+
+/* The blank line after a fold's id line would double the gap. */
+.cm-line.ml-sum-marker + .cm-line.ml-sum-gap:not(.cm-active) { height: 0; line-height: 0; }
 
 .cm-line.ml-sum-gap.cm-active { height: 1.7em; font-size: 14px; line-height: 1.7; }
 

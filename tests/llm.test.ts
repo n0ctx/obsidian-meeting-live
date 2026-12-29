@@ -90,7 +90,7 @@ test("the arrange request names every point, and its reply is read back to them"
   assert.match(messages[0].content, /关注订单/)
   assert.match(messages[1].content, /Topic: 经营\nConclusion so far: 收入增长\np1\. 收入 3\.2 亿 \[00:00:01\]\np2\. 收入增长 \[00:00:01\]$/)
   assert.deepEqual([...ids], [["p1", "1.0.0"], ["p2", "1.0"]])
-  assert.deepEqual(parseArrangement('{"topics":[{"topic":"经营","text":"增长。","points":["P2","p9",1]}]}', ids), [{ topic: "经营", text: "增长", points: ["1.0"] }])
+  assert.deepEqual(parseArrangement('{"topics":[{"topic":"经营","text":"增长。","points":["P2","p9",1],"key":["p1","p9"]}]}', ids), [{ topic: "经营", text: "增长", points: ["1.0"], key: ["1.0.0"] }])
   for (const bad of ["抱歉", '{"paragraphs":[]}', "[]"]) assert.equal(parseArrangement(bad, ids), undefined)
 })
 
@@ -507,4 +507,21 @@ test("the presets carry what each provider's documentation says: addresses, cred
   assert.equal(preset("lmstudio").keyRequired, false)
   assert.equal(preset("lmstudio").auth, "bearer")
   assert.deepEqual(LLM_PRESETS.filter((p) => !p.keyRequired).map((p) => p.id), ["ollama", "lmstudio"])
+})
+
+test("a reply with a broken character is asked for once more; the better of the two is taken", async () => {
+  const model = config("deepseek")
+  const run = async (...replies: (string | Error)[]) => {
+    let asked = 0
+    const text = await chat(model, [{ role: "user", content: "大脑" }], async () => {
+      const reply = replies[asked++]
+      if (reply instanceof Error) throw reply
+      return { status: 200, text: JSON.stringify({ choices: [{ message: { content: reply } }] }) }
+    })
+    return [text, asked]
+  }
+  assert.deepEqual(await run("大脑"), ["大脑", 1])
+  assert.deepEqual(await run("大\uFFFD\uFFFD", "大脑"), ["大脑", 2])
+  assert.deepEqual(await run("大\uFFFD", "\uFFFD脑"), ["大\uFFFD", 2])
+  assert.deepEqual(await run("大\uFFFD", new Error("网络中断")), ["大\uFFFD", 2])
 })
