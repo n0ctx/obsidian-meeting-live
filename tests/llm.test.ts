@@ -81,7 +81,7 @@ test("the arrange request names every point, and its reply is read back to them"
   assert.match(messages[0].content, /关注订单/)
   assert.match(messages[1].content, /Topic: 经营\nConclusion so far: 收入增长\np1\. 收入 3\.2 亿 \[00:00:01\]\np2\. 收入增长 \[00:00:01\]$/)
   assert.deepEqual([...ids], [["p1", "1.0.0"], ["p2", "1.0"]])
-  assert.deepEqual(parseArrangement('{"topics":[{"topic":"经营","text":"增长","points":["P2","p9",1]}]}', ids), [{ topic: "经营", text: "增长", points: ["1.0"] }])
+  assert.deepEqual(parseArrangement('{"topics":[{"topic":"经营","text":"增长。","points":["P2","p9",1]}]}', ids), [{ topic: "经营", text: "增长", points: ["1.0"] }])
   for (const bad of ["抱歉", '{"paragraphs":[]}', "[]"]) assert.equal(parseArrangement(bad, ids), undefined)
 })
 

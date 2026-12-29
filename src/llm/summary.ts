@@ -155,7 +155,7 @@ export function parseArrangement(text: string, ids: Map<string, string>): Propos
     if (!Array.isArray(data.topics)) return undefined
     return records(data.topics).map((r) => ({
       topic: str(r.topic),
-      text: str(r.text),
+      text: str(r.text).replace(/。$/, ""),
       points: (Array.isArray(r.points) ? (r.points as unknown[]) : []).map((p) => ids.get(str(p).toLowerCase()) ?? "").filter(Boolean),
     }))
   } catch {
