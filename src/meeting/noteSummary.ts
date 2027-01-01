@@ -16,7 +16,7 @@ const START = "meeting-live-summary"
  * there, newer ones none); group 1 is "/" for the end marker, group 2 the meeting id.
  * Live Preview and reading view use it to find the region (see summaryRegions) and set it apart from the note.
  */
-export const SUMMARY_MARKER_LINE = /^%% (\/?)meeting-live-summary (m-[\w-]+)\b.*%%[ \t]*$/
+export const SUMMARY_MARKER_LINE = /^%% (\/?)meeting-live-summary (m-[\w-]+)\b.*%%[ \t\r]*$/
 
 /**
  * Where a summary region sits in a note, as 0-based line numbers: its start and end markers, and the first and last line
@@ -149,13 +149,13 @@ export function applyEdit(content: string, edit: TextEdit): string {
 /** The words the plugin writes as a block's heading, in every note language. */
 const CARD_HEADING_LABELS: readonly string[] = Object.values(DICTIONARIES).map((d) => d["note.cardHeading"])
 
-const FENCE_LINE = /^(`{3,}|~{3,})meeting-live[ \t]*$/
+const FENCE_LINE = /^(`{3,}|~{3,})meeting-live[ \t\r]*$/
 const HEADING_LINE = /^#{1,6}[ \t]/
 
 /** Whether `line` is the heading the plugin wrote for the meeting block that opens on `next`; a user's own heading never is. */
 export function isCardHeading(line: string, next: string | undefined): boolean {
   if (next === undefined || !FENCE_LINE.test(next)) return false
-  const m = /^### (.+?)[ \t]*$/.exec(line)
+  const m = /^### (.+?)[ \t\r]*$/.exec(line)
   return !!m && CARD_HEADING_LABELS.includes(m[1])
 }
 
@@ -178,7 +178,7 @@ export function withCardHeadings(content: string, label: string): string {
   const out: string[] = []
   let previous = ""
   for (const line of content.split("\n")) {
-    if (FENCE_LINE.test(line) && !HEADING_LINE.test(previous)) out.push(`### ${label}`)
+    if (FENCE_LINE.test(line) && !HEADING_LINE.test(previous)) out.push(`### ${label}${line.endsWith("\r") ? "\r" : ""}`)
     out.push(line)
     if (line.trim()) previous = line
   }

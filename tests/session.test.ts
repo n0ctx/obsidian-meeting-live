@@ -44,6 +44,8 @@ function setup(resolve: () => ResolvedLive, override: Partial<SessionEnv> = {}) 
     settings: () => ({ ...DEFAULT_SETTINGS, audioFormat: "wav" as const }),
     asrContextConsent: async () => false,
     asrContextConsented: () => false,
+    machine: () => "here",
+    microphone: async () => "",
     asr: resolve,
     llmConsented: () => true,
     llm: () => ({ problem: "未配置", model: "", target: "", complete: async () => "" }),

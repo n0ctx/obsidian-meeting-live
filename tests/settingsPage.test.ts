@@ -7,7 +7,7 @@ import { withAccount } from "./support/accounts.ts"
 
 /** The page as Obsidian would draw it, with inert controls: what is on it is what a person would see. */
 function page(settings: MeetingLiveSettings, open: (tab: MeetingLiveSettingTab) => void = () => undefined) {
-  const host: SettingsHost = { settings, saveSettings: async () => undefined, get: async () => ({ status: 404, text: "" }), post: async () => ({ status: 404, text: "" }) }
+  const host: SettingsHost = { settings, saveSettings: async () => undefined, microphone: async () => "", chooseMicrophone: () => undefined, get: async () => ({ status: 404, text: "" }), post: async () => ({ status: 404, text: "" }) }
   const app = { secretStorage: { getSecret: () => null, setSecret: () => undefined } }
   const tab = new MeetingLiveSettingTab(app as never, host as never)
   open(tab)

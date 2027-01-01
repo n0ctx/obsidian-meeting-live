@@ -28,6 +28,9 @@ export interface SettingsHost {
   saveSettings(): Promise<void>
   get: HttpGet
   post: HttpPost
+  /** The input device chosen on this computer. */
+  microphone(): Promise<string>
+  chooseMicrophone(deviceId: string): void
 }
 
 const OTHER_MODEL = "\u0000other"
@@ -137,10 +140,7 @@ export class MeetingLiveSettingTab extends PluginSettingTab {
       } catch {
         // Device labels need microphone permission; the default option still works.
       }
-      d.setValue(this.s.deviceId).onChange((v) => {
-        this.s.deviceId = v
-        this.save()
-      })
+      d.setValue(await this.plugin.microphone()).onChange((v) => this.plugin.chooseMicrophone(v))
     })
 
     new Setting(containerEl).setName(t("settings.summary")).setHeading()

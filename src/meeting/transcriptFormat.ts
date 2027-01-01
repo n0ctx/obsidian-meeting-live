@@ -68,7 +68,8 @@ export function gapLine(gap: TranscriptGap, lang: Lang = uiLang()): string {
 export function parseTranscript(markdown: string): Utterance[] {
   const seen = new Set<number>()
   const result: Utterance[] = []
-  for (const line of markdown.split("\n")) {
+  // Git on Windows may check the file out with CRLF line ends.
+  for (const line of markdown.split(/\r?\n/)) {
     const match = UTTERANCE_LINE.exec(line)
     if (!match) continue
     const startMs = Number(match[4])

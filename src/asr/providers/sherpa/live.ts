@@ -4,6 +4,7 @@
 // Audio goes up as binary frames of float32 samples in [-1, 1] at 16 kHz, the end of the input is the text frame "Done", and
 // JSON results come down. The server sends "Done!" after the last result and does not close the socket: the client does.
 import WebSocket, { type RawData } from "ws"
+import { systemWebSocket } from "../network.ts"
 import { t } from "../../../i18n/index.ts"
 import { hostOf } from "../../../url.ts"
 import { AsrError, SentAudioClock, type AsrConnect, type AsrConnection, type AsrUpdate } from "../../contract.ts"
@@ -34,7 +35,7 @@ export function sherpaConnector(config: SherpaConfig): AsrConnect {
   return (handlers) =>
     new Promise((resolve, reject) => {
       const endpoint = config.endpoint.trim()
-      const socket = new WebSocket(endpoint, { handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
+      const socket = systemWebSocket(endpoint, { handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
       const clock = new SentAudioClock()
       const normalizer = new SherpaNormalizer(() => clock.ms)
       let ready = false

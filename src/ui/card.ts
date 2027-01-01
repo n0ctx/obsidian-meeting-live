@@ -135,6 +135,7 @@ export class MeetingCard extends MarkdownRenderChild {
       this.player?.refresh()
     })
     this.refs.push([this.host.manager, this.host.manager.on("active", () => this.update())])
+    this.refs.push([this.host.manager, this.host.manager.on("replaced", (id) => id === this.id && this.rerender())])
     this.registerInterval(window.setInterval(() => this.tick(), 500))
     // Meetings summarized before summaries moved into the note get their section written once.
     if (session.meta.summaries.some((s) => s.status === "done")) void session.publishSummary()
@@ -315,7 +316,8 @@ export class MeetingCard extends MarkdownRenderChild {
     const status = session.status
     this.root.dataset.status = status
     this.statusEl.dataset.status = status
-    this.statusText.setText(t(STATUS_LABEL[status]))
+    this.statusText.setText(t(session.elsewhere ? "card.status.elsewhere" : STATUS_LABEL[status]))
+    this.titleInput.readOnly = session.elsewhere
     if (activeDocument.activeElement !== this.titleInput) this.setTitle(session.meta.title)
     this.root.toggleClass("is-capsule", !!session.meta.collapsed)
     const chipsHome = session.meta.collapsed ? this.metaEl : this.statusItems
@@ -403,7 +405,7 @@ export class MeetingCard extends MarkdownRenderChild {
     const status = session.status
     const blocked = this.host.manager.active && this.host.manager.active !== session
     const collapsed = !!session.meta.collapsed
-    const key = `${status}:${this.busy}:${blocked}:${collapsed}`
+    const key = `${session.elsewhere}:${status}:${this.busy}:${blocked}:${collapsed}`
     if (key === this.controlsKey) return
     this.controlsKey = key
     this.controls.empty()
@@ -415,7 +417,9 @@ export class MeetingCard extends MarkdownRenderChild {
       b.addEventListener("click", () => void this.run(action))
       return b
     }
-    if (status === "stopping") {
+    if (session.elsewhere) {
+      // Nothing to press: the computer that records has the buttons.
+    } else if (status === "stopping") {
       const b = button("is-wait", "loader", t("card.ctl.wrapping"), () => undefined, true)
       b.addClass("is-spinning")
     } else if (status === "recording") {
@@ -473,15 +477,15 @@ export class MeetingCard extends MarkdownRenderChild {
   private openMenu(event: MouseEvent): void {
     const session = this.session!
     const menu = new Menu()
-    menu.addItem((i) => i.setTitle(t("card.menu.summarize")).setIcon("list").onClick(() => this.summarizeNow()))
+    if (!session.elsewhere) menu.addItem((i) => i.setTitle(t("card.menu.summarize")).setIcon("list").onClick(() => this.summarizeNow()))
     if (session.isLive && (session.asrState === "failed" || session.asrState === "reconnecting")) {
       menu.addItem((i) => i.setTitle(t("card.menu.reconnect")).setIcon("refresh-cw").onClick(() => this.retryAsr()))
     }
-    if (session.voices.length) menu.addItem((i) => i.setTitle(t("card.menu.speakers")).setIcon("users").onClick(() => inBackground(this.host.openSpeakers(session))))
-    menu.addItem((i) => i.setTitle(t("card.menu.minutes")).setIcon("file-pen-line").onClick(() => inBackground(this.host.openMinutes(session))))
+    if (session.voices.length && !session.elsewhere) menu.addItem((i) => i.setTitle(t("card.menu.speakers")).setIcon("users").onClick(() => inBackground(this.host.openSpeakers(session))))
+    if (!session.elsewhere) menu.addItem((i) => i.setTitle(t("card.menu.minutes")).setIcon("file-pen-line").onClick(() => inBackground(this.host.openMinutes(session))))
     menu.addSeparator()
     menu.addItem((i) => i.setTitle(t("card.menu.openRaw")).setIcon("captions").onClick(() => this.host.openPath(session.transcriptPath)))
-    if (session.cleanedLines) {
+    if (session.cleanedLines && !session.elsewhere) {
       menu.addItem((i) =>
         i
           .setTitle(t("card.menu.restore"))
@@ -507,7 +511,11 @@ export class MeetingCard extends MarkdownRenderChild {
     let tone = ""
     let text = ""
     const actions: [string, () => void][] = []
-    if (session.status === "interrupted") {
+    if (session.elsewhere) {
+      tone = "info"
+      text = t("card.alert.elsewhere")
+      actions.push([t("card.alert.takeOver"), () => void this.run(() => session.takeOver())])
+    } else if (session.status === "interrupted") {
       tone = "warn"
       text = t("card.alert.interrupted", formatClock(session.durationMs, true))
     } else if (session.error) {
@@ -545,7 +553,7 @@ export class MeetingCard extends MarkdownRenderChild {
         actions.push([t("card.alert.arrange"), () => this.withLlm(() => session.arrangeTopics())])
       }
     }
-    const guesses = session.isLive ? [] : session.openGuesses
+    const guesses = session.isLive || session.elsewhere ? [] : session.openGuesses
     if (!text && guesses.length) {
       tone = "info"
       text = t("card.alert.guesses", [...new Set(guesses.map((g) => g.name))].join(t("card.alert.guessesSep")))
@@ -554,7 +562,7 @@ export class MeetingCard extends MarkdownRenderChild {
     this.alertEl.toggleClass("is-visible", !!text)
     if (!text) return
     this.alertEl.dataset.tone = tone
-    setIcon(this.alertEl.createSpan({ cls: "ml-alert-icon" }), tone === "error" ? "circle-alert" : tone === "info" ? "users" : "triangle-alert")
+    setIcon(this.alertEl.createSpan({ cls: "ml-alert-icon" }), tone === "error" ? "circle-alert" : session.elsewhere ? "laptop" : tone === "info" ? "users" : "triangle-alert")
     this.alertEl.createDiv({ cls: "ml-alert-text", text })
     for (const [label, action] of actions) {
       const b = this.alertEl.createEl("button", { cls: "ml-link", text: label })
@@ -619,7 +627,7 @@ export class MeetingCard extends MarkdownRenderChild {
     setIcon(minutes.createSpan({ cls: "ml-btn-icon" }), running ? "loader" : "file-pen-line")
     minutes.createSpan({ text: running ? t("card.foot.generating") : t("card.foot.generate") })
     minutes.toggleClass("is-spinning", running)
-    minutes.disabled = running || session.utterances.length === 0
+    minutes.disabled = session.elsewhere || running || session.utterances.length === 0
     minutes.addEventListener("click", () => inBackground(this.host.openMinutes(session)))
   }
 }

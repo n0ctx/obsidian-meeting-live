@@ -9,10 +9,12 @@ import { resolveFile, resolveLive, type ResolveEnv } from "./asr/providers/regis
 import { extractVocabulary } from "./asr/vocabulary.ts"
 import { compatibleClient, type HttpGet, type HttpPost, type LlmClient } from "./llm/client.ts"
 import { DEFAULT_SUMMARY_FOCUS } from "./llm/summary.ts"
+import { chooseMicrophone, chosenMicrophone, machineId } from "./machine.ts"
 import { MeetingManager } from "./meeting/manager.ts"
 import type { MeetingSession } from "./meeting/session.ts"
 import { noteLang, transcriptFolder } from "./meeting/labels.ts"
 import { cardHeadingBefore, withCardHeadings } from "./meeting/noteSummary.ts"
+import { listInputDevices } from "./audio/capture.ts"
 import { MeetingStore } from "./meeting/store.ts"
 import type { Utterance } from "./meeting/types.ts"
 import { DEFAULT_SETTINGS, llmConfig, loadSettings, storedSettings, type MeetingLiveSettings } from "./settings.ts"
@@ -79,6 +81,8 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
     this.manager = new MeetingManager(store, {
       settings: () => this.settings,
       asr: (context) => resolveLive({ ...this.providerEnv(), context }),
+      machine: () => machineId(this.app),
+      microphone: () => this.microphone(),
       asrContextConsent: () => this.ensureContextConsent("live"),
       asrContextConsented: () => contextConsented(this.settings, "live"),
       asrConsented: () => !needsConsent(this.settings, ["live"]),
@@ -125,6 +129,14 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
 
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => inBackground(this.manager.handleRename(oldPath, file.path))))
     this.registerEvent(this.app.vault.on("modify", (file) => void this.endDetachedMeeting(file.path)))
+    // A sync writes a meeting's files one after the other; they are read once it has been quiet for a moment.
+    const synced = new Set<string>()
+    const refresh = debounce(() => {
+      for (const path of synced) inBackground(this.manager.refresh(path))
+      synced.clear()
+    }, 1000, true)
+    this.registerEvent(this.app.vault.on("modify", (file) => file.path.startsWith(`${normalizePath(this.settings.folder)}/`) && (synced.add(file.path), refresh())))
+    this.register(() => refresh.cancel())
     this.registerEvent(this.app.vault.on("delete", (file) => void this.endDetachedMeeting(file.path)))
     this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor, view) => {
@@ -163,6 +175,14 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
 
   async saveSettings(): Promise<void> {
     await this.saveData(storedSettings(this.settings, this.legacySettings))
+  }
+
+  microphone(): Promise<string> {
+    return chosenMicrophone(this.app, this.settings.deviceId, async () => (await listInputDevices()).map((d) => d.deviceId))
+  }
+
+  chooseMicrophone(deviceId: string): void {
+    chooseMicrophone(this.app, deviceId)
   }
 
   // ---------------------------------------------------------------- CardHost
@@ -314,7 +334,7 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
         icon,
         checkCallback: (checking) => {
           const session = this.manager.active ?? this.sessionInActiveNote()
-          if (!session || !when(session)) return false
+          if (!session || session.elsewhere || !when(session)) return false
           if (!checking) Promise.resolve(action(session)).catch((error: Error) => new Notice(error.message))
           return true
         },

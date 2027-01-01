@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import WebSocket, { type RawData } from "ws"
+import { systemWebSocket } from "../network.ts"
 import { t } from "../../../i18n/index.ts"
 import { AsrError, type AsrConnect, type AsrConnection } from "../../contract.ts"
 import { volcResultSink } from "./normalize.ts"
@@ -72,7 +73,7 @@ export function volcConnector(config: VolcConfig): AsrConnect {
         headers["X-Api-App-Key"] = config.appId
         headers["X-Api-Access-Key"] = config.accessToken
       }
-      const socket = new WebSocket(config.endpoint.trim(), { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
+      const socket = systemWebSocket(config.endpoint.trim(), { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
       let logId: string | undefined
       let ready = false
       let closedLocally = false
@@ -167,7 +168,7 @@ export function volcHandshake(config: VolcConfig): Promise<HandshakeResult> {
     }
     let socket: WebSocket
     try {
-      socket = new WebSocket(config.endpoint.trim(), { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
+      socket = systemWebSocket(config.endpoint.trim(), { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
     } catch (error) {
       return resolve({ ok: false, status: 0, body: (error as Error).message })
     }

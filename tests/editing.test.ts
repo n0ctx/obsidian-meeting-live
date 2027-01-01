@@ -83,6 +83,8 @@ function liveSession(t: TestContext, options: { speakers?: boolean; hotwords?: b
     asr: (context?: () => AsrContext | undefined): ResolvedLive => ({ id: "volc", name: "火山引擎", pacing: { maxRate: 100 }, hotwords: options.hotwords ?? true, speakers: options.speakers ?? false, connect: connector(context?.()?.hotwords ?? []) }),
     asrContextConsent: async () => false,
     asrContextConsented: () => false,
+    machine: () => "here",
+    microphone: async () => "",
     asrConsented: () => state.consented,
     llmConsented: () => true,
     llm: () => ({ model: "m", target: "t", complete: async () => state.reply }),

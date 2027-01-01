@@ -228,6 +228,8 @@ function meeting(reply: (kind: string) => string | Error = () => '{"speakers":[]
     },
     settings: () => ({ ...DEFAULT_SETTINGS, noteLanguage: "zh" as const }),
     asrContextConsented: () => false,
+    machine: () => "here",
+    microphone: async () => "",
     llmConsented: () => true,
     llm: () => ({
       problem: undefined, model: "m", target: "", inputLimit: 100_000,

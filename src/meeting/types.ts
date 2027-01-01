@@ -187,6 +187,11 @@ export interface MeetingMeta {
   lastCutoffMs: number
   asrLogIds: string[]
   minutes: string[]
+  /**
+   * The computer that records it or did last, as machine.ts names it. A vault is often shared between computers, and only this one may
+   * repair a recording that was cut off: seen from any other, a recording in progress looks the same. Absent before 1.3.1.
+   */
+  machine?: string
   /** The card is folded into a single-line capsule. */
   collapsed?: boolean
   /** The recognized text of each line the model changed, by block id, as it was before the first change; restored on request. */

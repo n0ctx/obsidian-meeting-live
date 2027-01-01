@@ -19,14 +19,14 @@ export interface IndexEntry {
   meta: MeetingMeta
 }
 
-/** Device names Windows reserves, with or without an extension: a file or folder named so cannot be created there. */
-const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+/** Device names Windows reserves, alone or in front of a dot: a file or folder named so cannot be created there. */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|(?:com|lpt)[1-9¹²³])(?= *(?:\.|$))/i
 
 function sanitize(name: string): string {
   // Windows drops trailing dots and spaces from file names, so a name ending in one would not match its own files there.
-  const clean = name.replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60).replace(/[. ]+$/, "")
+  const clean = name.replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60).replace(/[\uD800-\uDBFF]$/, "").replace(/[. ]+$/, "")
   if (!clean) return t("note.meetingFallback")
-  return WINDOWS_RESERVED.test(clean) ? `${clean} meeting` : clean
+  return clean.replace(WINDOWS_RESERVED, "$1 meeting")
 }
 
 /** The name a meeting takes from its note. */
@@ -127,7 +127,9 @@ export class MeetingStore {
   private async freeName(parent: string, base: string, current?: string): Promise<string> {
     for (let n = 1; ; n++) {
       const name = n === 1 ? base : `${base} ${n}`
-      if (name === current || !(await this.adapter.exists(this.path(parent, name)))) return name
+      // Where case does not tell names apart (macOS, Windows), a name that differs from the present one in case alone finds itself.
+      const itself = name.toLowerCase() === current?.toLowerCase()
+      if (name === current || !(await this.adapter.exists(this.path(parent, name), itself))) return name
     }
   }
 
@@ -183,8 +185,12 @@ export class MeetingStore {
   async audioFile(folder: string, name: string | undefined, index: number, format: string, lang: Lang = uiLang()): Promise<string> {
     const dir = this.path(folder, AUDIO_DIR)
     if (!(await this.adapter.exists(dir))) await this.adapter.mkdir(dir)
-    const number = String(index).padStart(2, "0")
-    return this.path(dir, `${name ? tr(lang, "note.audioNamed", name, number) : tr(lang, "note.audioBare", number)}.${format}`)
+    // In a synced vault meeting.json can be behind the folder: a number that is taken is passed over, never recorded into.
+    for (let n = index; ; n++) {
+      const number = String(n).padStart(2, "0")
+      const path = this.path(dir, `${name ? tr(lang, "note.audioNamed", name, number) : tr(lang, "note.audioBare", number)}.${format}`)
+      if (!(await this.adapter.exists(path))) return path
+    }
   }
 
   async exists(path: string): Promise<boolean> {

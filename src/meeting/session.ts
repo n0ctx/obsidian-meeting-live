@@ -51,6 +51,10 @@ export interface SessionEnv {
    * meeting was recorded, so a meeting that is not recording must not send anything until they agree again.
    */
   llmConsented: () => boolean
+  /** This computer, as machine.ts names it. */
+  machine: () => string
+  /** The input device to record from; "" is the system's default. */
+  microphone: () => Promise<string>
   /** Ensures only one meeting records at a time; returns an error message if blocked. */
   claim: (session: MeetingSession) => string | undefined
   release: (session: MeetingSession) => void
@@ -70,6 +74,7 @@ export type SaveState = "saved" | "saving" | "error"
 export type GuessState = { status: "idle" } | { status: "running" } | { status: "error"; message: string }
 export type MinutesState = { status: "idle" } | { status: "running" } | { status: "error"; message: string }
 
+const LIVE: ReadonlySet<string> = new Set(["recording", "paused", "stopping"])
 const LEVEL_HISTORY = 256
 const SUMMARY_RETRY_MS = [5000, 20000]
 const MAX_SUMMARY_ATTEMPTS = 3
@@ -80,6 +85,13 @@ const SAVE_DEBOUNCE_MS = 2000
 const STAGE_LIMIT_MS = 10 * 60_000
 /** How long the note must stay unchanged before its names and pairs are read again, so typing does not re-read on every key. */
 const NOTE_SETTLE_MS = 1500
+
+/** Summaries that were being written when their meeting was saved are to be written still. */
+export function requeue(meta: MeetingMeta): boolean {
+  const cut = meta.summaries.filter((s) => s.status === "running")
+  for (const s of cut) s.status = "pending"
+  return cut.length > 0
+}
 
 const basename = (path: string) => path.split("/").pop()!.replace(/\.md$/, "")
 
@@ -112,6 +124,12 @@ export class MeetingSession extends Events {
   readonly levels = new Float32Array(LEVEL_HISTORY)
   levelCursor = 0
 
+  /**
+   * Another computer that shares the vault is recording this meeting, or was when it last synced. It is only shown here: whatever this
+   * computer wrote would meet what the other one writes. Its state reads as interrupted until it is taken over (see takeOver).
+   */
+  elsewhere = false
+
   private readonly env: SessionEnv
   private capture: AudioCapture | undefined
   private recorder: SegmentRecorder | undefined
@@ -139,8 +157,10 @@ export class MeetingSession extends Events {
   /** The names the note is worded with, as far as this session knows. */
   private publishedNames: SpeakerName[] | undefined
 
-  constructor(env: SessionEnv, folder: string, meta: MeetingMeta, transcript: string) {
+  constructor(env: SessionEnv, folder: string, meta: MeetingMeta, transcript: string, elsewhere = false) {
     super()
+    this.elsewhere = elsewhere
+    if (elsewhere) meta.status = "interrupted"
     this.env = env
     this.folder = folder
     this.meta = meta
@@ -157,7 +177,12 @@ export class MeetingSession extends Events {
   }
 
   get isLive(): boolean {
-    return this.meta.status === "recording" || this.meta.status === "paused" || this.meta.status === "stopping"
+    return LIVE.has(this.meta.status)
+  }
+
+  /** Work is under way whose outcome is not saved yet. */
+  get busy(): boolean {
+    return this.isLive || !!this.transition || this.queueRunning || this.arranging || this.saveTimer !== undefined || this.saveState === "saving" || this.minutes.status === "running" || this.guessing.status === "running"
   }
 
   get durationMs(): number {
@@ -228,6 +253,23 @@ export class MeetingSession extends Events {
 
   // ---------------------------------------------------------------- lifecycle
 
+  /** Makes a meeting another computer was recording this one's: the user says that recording is over. */
+  async takeOver(): Promise<void> {
+    if (!this.elsewhere) return
+    const meta = structuredClone(this.meta)
+    meta.status = "recording"
+    await MeetingSession.recover(this.env.store, meta)
+    this.meta = meta
+    this.meta.machine = this.env.machine()
+    this.elsewhere = false
+    await this.saveNow()
+    this.emitChange()
+  }
+
+  private assertHere(): void {
+    if (this.elsewhere) throw new Error(t("session.elsewhere"))
+  }
+
   start(): Promise<void> {
     // The recording a pause just ended may still be sending its backlog; a resume must not wait for that, since nothing is recorded meanwhile.
     if (this.meta.status === "paused") this.asr?.interruptFlush()
@@ -243,6 +285,7 @@ export class MeetingSession extends Events {
 
   stop(): Promise<void> {
     return this.serialize(async () => {
+      this.assertHere()
       if (this.meta.status === "recording") await this.endRun("stopping")
       else if (!["paused", "interrupted", "stopping"].includes(this.meta.status)) return
       this.env.release(this)
@@ -266,6 +309,7 @@ export class MeetingSession extends Events {
   }
 
   private async doStart(): Promise<void> {
+    this.assertHere()
     if (this.meta.status === "recording" || this.meta.status === "stopping") return
     const blocked = this.env.claim(this)
     if (blocked) throw new Error(blocked)
@@ -280,7 +324,7 @@ export class MeetingSession extends Events {
     let capture: AudioCapture | undefined
     try {
       capture = await AudioCapture.open(
-        { deviceId: settings.deviceId, voiceProcessing: settings.voiceProcessing },
+        { deviceId: await this.env.microphone(), voiceProcessing: settings.voiceProcessing },
         (channels) => this.onFrames(channels),
         () => void this.onDeviceLost(),
       )
@@ -298,6 +342,7 @@ export class MeetingSession extends Events {
     this.resampler = new AsrResampler(capture.sampleRate)
     this.startAsr(asr)
     this.meta.status = "recording"
+    this.meta.machine = this.env.machine()
     this.ticker = window.setInterval(() => this.onTick(), 1000)
     this.watchNote()
     void this.applyNotePairs()
@@ -571,6 +616,7 @@ export class MeetingSession extends Events {
 
   /** Reads the note and corrects the whole transcript with the settings' table and the note's pairs; the number of sentences changed. */
   async correctTranscript(): Promise<number> {
+    this.assertHere()
     this.vocabulary = await this.readVocabulary()
     this.appliedPairs = JSON.stringify(this.vocabulary?.corrections ?? [])
     return this.retext((text) => applyCorrections(text, this.correctionTables()))
@@ -581,6 +627,7 @@ export class MeetingSession extends Events {
    * The stages stay checked, so the model does not change them again. The number of sentences restored.
    */
   async restoreRecognized(): Promise<number> {
+    this.assertHere()
     if (this.cleanedLines === 0) return 0
     this.vocabulary = await this.readVocabulary()
     const tables = this.correctionTables()
@@ -743,6 +790,7 @@ export class MeetingSession extends Events {
    * checks is kept as proposals. Nothing is sent without a voice to ask about, a working model service and the user's agreement to it.
    */
   async guessSpeakers(): Promise<void> {
+    this.assertHere()
     if (this.guessing.status === "running") return
     const asked = this.voices.filter((v) => !v.name && v.lines.length >= MIN_VOICE_LINES)
     if (asked.length === 0) return
@@ -798,6 +846,7 @@ export class MeetingSession extends Events {
   // ---------------------------------------------------------------- summaries
 
   summarizeNow(): boolean {
+    this.assertHere()
     const before = this.meta.summaries.length
     this.enqueueSummary(this.durationMs, "manual")
     return this.meta.summaries.length > before
@@ -833,6 +882,7 @@ export class MeetingSession extends Events {
   }
 
   async runQueue(): Promise<void> {
+    if (this.elsewhere) return
     if (this.queueRunning) {
       this.cutJoin?.()
       return
@@ -1174,6 +1224,7 @@ export class MeetingSession extends Events {
   }
 
   async generateMinutes(prompt: string, notes: { path: string; content: string }[], onProgress?: (text: string) => void): Promise<string> {
+    this.assertHere()
     const llm = this.llmFor("minutes")
     if (llm.problem) throw new Error(llm.problem)
     if (!this.llmConsented) throw new Error(t("session.consentNeeded"))
@@ -1266,6 +1317,7 @@ export class MeetingSession extends Events {
 
   /** Whether it was written; a failure is shown by the card. */
   private writeIo(task: () => Promise<void>): Promise<boolean> {
+    if (this.elsewhere) return Promise.resolve(false)
     this.saveState = "saving"
     const done = this.io
       .then(task)
@@ -1311,16 +1363,27 @@ export class MeetingSession extends Events {
     if (this.saveTimer) window.clearTimeout(this.saveTimer)
   }
 
+  /**
+   * Whether a meeting left recording was so by another computer. Before 1.3.1 nothing said which; then a recording whose latest file is
+   * not here was made elsewhere, as the computer that records always has it.
+   */
+  static async isElsewhere(store: MeetingStore, meta: MeetingMeta, machine: string): Promise<boolean> {
+    if (!LIVE.has(meta.status)) return false
+    if (meta.machine) return meta.machine !== machine
+    const last = meta.segments.at(-1)
+    return !!last && !(await store.exists(last.file))
+  }
+
   /** Repairs state left by a crash or quit while recording. */
   static async recover(store: MeetingStore, meta: MeetingMeta): Promise<boolean> {
     let changed = false
-    if (meta.status === "recording" || meta.status === "paused" || meta.status === "stopping") {
+    if (LIVE.has(meta.status)) {
       meta.status = "interrupted"
       changed = true
       const kept: AudioSegment[] = []
       for (const segment of meta.segments) {
-        if (!(await store.exists(segment.file))) continue
-        if (segment === meta.segments[meta.segments.length - 1]) {
+        // A file that is not here keeps its place: vaults are often synced without their audio, and the transcript's times count from it.
+        if (segment === meta.segments[meta.segments.length - 1] && (await store.exists(segment.file))) {
           try {
             const duration = await repairSegment(store.fullPath(segment.file), segment.format, segment.sampleRate, segment.channels)
             if (duration > 0) segment.durationMs = duration
@@ -1335,12 +1398,6 @@ export class MeetingSession extends Events {
       }
       meta.segments = kept
     }
-    for (const s of meta.summaries) {
-      if (s.status === "running") {
-        s.status = "pending"
-        changed = true
-      }
-    }
-    return changed
+    return requeue(meta) || changed
   }
 }

@@ -1,4 +1,4 @@
-import { setIcon } from "obsidian"
+import { Notice, setIcon } from "obsidian"
 import { t } from "../i18n/index.ts"
 import { gapReason } from "../meeting/gap.ts"
 import type { Correction } from "../asr/corrections.ts"
@@ -93,6 +93,7 @@ export class TranscriptPane {
   }
 
   private startEdit(u: Utterance, said: HTMLElement, at: number): void {
+    if (this.session.elsewhere) return void new Notice(t("session.elsewhere"))
     this.finishEdit(true)
     this.clearRemember()
     // The placeholder names the field for a screen reader; Obsidian would draw an aria-label as a tooltip over the next line.

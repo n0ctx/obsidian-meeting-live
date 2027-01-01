@@ -3,7 +3,7 @@ import { t } from "../i18n/index.ts"
 import { providerNameIn } from "../asr/providers/registry.ts"
 import { noteLang } from "./labels.ts"
 import { upgradeSummaries } from "../llm/summary.ts"
-import { MeetingSession, type SessionEnv } from "./session.ts"
+import { MeetingSession, requeue, type SessionEnv } from "./session.ts"
 import { newMeetingId, transcriptFileName, type MeetingStore } from "./store.ts"
 import { localTimestamp, type MeetingMeta } from "./types.ts"
 
@@ -31,7 +31,8 @@ export class MeetingManager extends Events {
       for (const { folder, meta } of await this.store.scan()) {
         // Loaded sessions own their files; never "recover" a meeting that is live in memory.
         if (this.sessions.has(meta.id)) continue
-        if (await MeetingSession.recover(this.store, meta)) await this.store.saveMeta(folder, meta)
+        // What another computer left unfinished it may be finishing right now.
+        if (this.isMine(meta) && !(await MeetingSession.isElsewhere(this.store, meta, this.env.machine())) && (await MeetingSession.recover(this.store, meta))) await this.store.saveMeta(folder, meta)
         this.folders.set(meta.id, { folder, notePath: meta.notePath })
         if (meta.speakers?.length) this.names.set(meta.id, meta.speakers.map((s) => s.name))
       }
@@ -41,6 +42,10 @@ export class MeetingManager extends Events {
       if (this.ready === ready) this.ready = undefined
     })
     return ready
+  }
+
+  private isMine(meta: MeetingMeta): boolean {
+    return !meta.machine || meta.machine === this.env.machine()
   }
 
   reindex(): Promise<void> {
@@ -96,11 +101,13 @@ export class MeetingManager extends Events {
       if (!entry) return undefined
       const meta = await this.store.readMeta(entry.folder)
       upgradeSummaries(meta)
+      requeue(meta)
       const transcript = await this.store.readTranscript(this.store.path(entry.folder, transcriptFileName(meta)))
-      const session = new MeetingSession(this.sessionEnv(), entry.folder, meta, transcript)
+      const session = new MeetingSession(this.sessionEnv(), entry.folder, meta, transcript, await MeetingSession.isElsewhere(this.store, meta, this.env.machine()))
       session.on("change", () => this.trigger("session-change", session))
       this.sessions.set(id, session)
-      if (meta.summaries.some((s) => s.status === "pending")) void session.runQueue()
+      // The stages of a meeting another computer recorded wait for that one, or for the user to ask for them here.
+      if (this.isMine(meta) && meta.summaries.some((s) => s.status === "pending")) void session.runQueue()
       return session
     })()
     this.loading.set(id, task)
@@ -109,6 +116,23 @@ export class MeetingManager extends Events {
     } finally {
       this.loading.delete(id)
     }
+  }
+
+  /**
+   * A file of the vault changed. When it is a meeting's and another computer wrote it, the meeting is read again: what is in memory is
+   * older, and saving it later would undo what was synced. "replaced" tells the cards. A meeting at work here keeps its own state.
+   */
+  async refresh(path: string): Promise<void> {
+    const folder = path.slice(0, path.lastIndexOf("/"))
+    const session = [...this.sessions.values()].find((s) => s.folder === folder)
+    if (!session || session === this.active || session.busy) return
+    const meta = await this.store.readMeta(folder).catch(() => undefined)
+    // Half-synced or in conflict: it is looked at again when it next changes. The one in memory is this computer's latest word or later.
+    if (!meta || meta.id !== session.id || this.sessions.get(session.id) !== session || session.busy || session === this.active) return
+    if (session.elsewhere ? path.endsWith(".json") && meta.updatedAt === session.meta.updatedAt : !(meta.updatedAt > session.meta.updatedAt)) return
+    session.shutdown()
+    this.sessions.delete(session.id)
+    this.trigger("replaced", session.id)
   }
 
   async create(title: string, notePath: string): Promise<MeetingSession> {

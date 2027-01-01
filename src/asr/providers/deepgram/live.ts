@@ -7,6 +7,7 @@
 //     KeepAlive alone does not prevent NET-0001, at least one audio message is needed; the `dg-request-id` response header is always present)
 //   https://developers.deepgram.com/docs/diarization  (`diarize` is deprecated for `diarize_model`, which streaming accepts as `v1` or `latest`)
 import WebSocket, { type RawData } from "ws"
+import { systemWebSocket } from "../network.ts"
 import { t } from "../../../i18n/index.ts"
 import { AsrError, type AsrConnect, type AsrConnection } from "../../contract.ts"
 import { isLocalHost, hostOf } from "../../../url.ts"
@@ -98,7 +99,7 @@ export function deepgramConnector(config: DeepgramConfig, tuning: DeepgramTuning
     new Promise((resolve, reject) => {
       const headers: Record<string, string> = {}
       if (config.apiKey) headers.Authorization = `Token ${config.apiKey}`
-      const socket = new WebSocket(deepgramUrl(config), { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
+      const socket = systemWebSocket(deepgramUrl(config), { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
       let logId: string | undefined
       let ready = false
       let finished = false

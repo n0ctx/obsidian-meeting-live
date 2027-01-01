@@ -79,6 +79,8 @@ function liveSession(t: TestContext, note: { text: string }, settings = DEFAULT_
     },
     asrContextConsent: async () => (consent.asked++, (consent.given = consent.answer)),
     asrContextConsented: () => consent.given,
+    machine: () => "here",
+    microphone: async () => "",
     llmConsented: () => true,
     llm: () => ({ problem: "未配置", model: "", target: "", complete: async () => "" }),
     claim: () => undefined,

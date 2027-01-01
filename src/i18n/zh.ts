@@ -90,6 +90,7 @@ export const zh = {
 
   // ---- meetings
   "session.micLost": "麦克风已断开，会议已暂停。重新连接设备后点击继续",
+  "session.elsewhere": "这场会议正在另一台电脑上录音。请先在会议卡片上选择“在这台电脑上继续”。",
   "session.wavFallback": (message: string) => `${message}，已切换为 WAV 录音继续`,
   "session.arrangeUnreadable": "模型返回的主题整理结果无法识别",
   "session.noTranscript": "还没有可用的转写内容",
@@ -329,6 +330,7 @@ export const zh = {
   "card.status.stopping": "正在收尾",
   "card.status.ended": "已结束",
   "card.status.interrupted": "录音中断",
+  "card.status.elsewhere": "在另一台电脑上",
   "card.asr.live": "转写中",
   "card.asr.afterPause": "停顿后出字",
   "card.asr.recognizing": "还在识别",
@@ -397,6 +399,8 @@ export const zh = {
   "card.menu.copyId": "复制会话 ID",
   "card.menu.settings": "Meeting Live 设置",
   "card.alert.interrupted": (clock: string) => `上次录音意外中断，已恢复 ${clock} 的录音和全部已确认转写。可以继续录音，或结束会议并补全摘要。`,
+  "card.alert.elsewhere": "截至上次同步，另一台电脑正在录这场会议，卡片会随同步更新。确认那边已停止录音后，再在这台电脑上继续。",
+  "card.alert.takeOver": "在这台电脑上继续",
   "card.alert.dismiss": "知道了",
   "card.alert.asrStopped": (detail: string) => `语音识别已停止：${detail}。录音仍在继续，恢复后未转写的时段会标记为缺口。`,
   "card.alert.settings": "设置",

@@ -3,6 +3,7 @@
 import WebSocket, { type RawData } from "ws"
 import { t } from "../../i18n/index.ts"
 import { AsrError } from "../contract.ts"
+import { systemWebSocket } from "./network.ts"
 
 export const HANDSHAKE_TIMEOUT_MS = 10_000
 
@@ -15,7 +16,7 @@ export const frameText = (data: RawData): string => (Buffer.isBuffer(data) ? dat
  */
 export function openSocket(url: string, headers: Record<string, string>, refused: (status: number, body: string) => AsrError, timedOut: () => AsrError, wire: (socket: WebSocket) => void): Promise<void> {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url, { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
+    const socket = systemWebSocket(url, { headers, handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
     const timer = window.setTimeout(() => {
       socket.terminate()
       reject(timedOut())

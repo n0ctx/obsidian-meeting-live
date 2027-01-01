@@ -178,7 +178,7 @@ test("meeting names stay valid on Windows: no trailing dots or spaces, no reserv
   assert.equal(noteName("Notes/Weekly sync..md"), "Weekly sync")
   assert.equal(noteName("Notes/CON.md"), "CON meeting")
   assert.equal(noteName("Notes/com1.md"), "com1 meeting")
-  assert.equal(noteName("Notes/nul.backup.md"), "nul.backup meeting")
+  assert.equal(noteName("Notes/nul.backup.md"), "nul meeting.backup")
   assert.equal(noteName("Notes/Console review.md"), "Console review")
   assert.equal(noteName("Notes/2026年11月05日善后会.md"), "2026年11月05日善后会")
 })
