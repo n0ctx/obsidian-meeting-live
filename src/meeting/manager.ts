@@ -134,7 +134,7 @@ export class MeetingManager extends Events {
   async refresh(path: string): Promise<void> {
     const folder = path.slice(0, path.lastIndexOf("/"))
     const session = [...this.sessions.values()].find((s) => s.folder === folder)
-    if (!session) return
+    if (!session) return path.endsWith(`/${META_FILE}`) ? this.followMove(folder) : undefined
     const isMeta = path === this.store.path(folder, META_FILE)
     if (!isMeta && path !== session.transcriptPath) return
     if (session === this.active || session.busy) return void this.waiting.add(path)
@@ -146,6 +146,15 @@ export class MeetingManager extends Events {
     if (changed) this.replace(session)
   }
 
+  /** A meeting.json where no loaded meeting is: another computer renamed the folder of one, when its old place is empty. */
+  private async followMove(folder: string): Promise<void> {
+    const meta = await this.store.readMeta(folder).catch(() => undefined)
+    const session = meta && this.sessions.get(meta.id)
+    if (!session || (await this.store.metaStamp(session.folder)) !== undefined) return
+    if (session === this.active || session.busy) return void this.waiting.add(this.store.path(folder, META_FILE))
+    this.replace(session, folder)
+  }
+
   /** Looks again at what changed while its meeting was busy. */
   settle(): void {
     const paths = [...this.waiting]
@@ -154,8 +163,9 @@ export class MeetingManager extends Events {
   }
 
   /** Lets go of a session whose meeting has a newer state on disk; "replaced" tells the cards, which read it. */
-  private replace(session: MeetingSession): void {
+  private replace(session: MeetingSession, folder = session.folder): void {
     if (this.sessions.get(session.id) !== session) return
+    this.folders.set(session.id, { folder, notePath: session.meta.notePath })
     session.retire()
     this.sessions.delete(session.id)
     this.trigger("replaced", session.id)

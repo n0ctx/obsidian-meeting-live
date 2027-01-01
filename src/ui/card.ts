@@ -196,6 +196,8 @@ export class MeetingCard extends MarkdownRenderChild {
     // All of it, or every rebuild would leave its timers and listeners behind.
     this.unload()
     this.containerEl.empty()
+    this.session = this.transcript = this.waveform = this.player = this.bodyMode = undefined
+    this.controlsKey = ""
     this.load()
   }
 

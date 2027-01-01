@@ -135,6 +135,8 @@ export class MeetingSession extends Events {
   /** A line of the transcript is open for editing in a card. */
   editing = false
   private readonly known = new Set<string>()
+  /** Stages and minutes written through this session, which outlive it when another computer changed the meeting meanwhile. */
+  private readonly made = { stages: new Set<SummaryRecord>(), minutes: new Set<string>() }
 
   private readonly env: SessionEnv
   private capture: AudioCapture | undefined
@@ -298,6 +300,32 @@ export class MeetingSession extends Events {
     return plain(parseTranscript(transcript)) === plain(parseTranscript(this.utterances.map((u) => utteranceLine(u)).join("")))
   }
 
+  /** Before something starts or ends here: a newer state on disk comes first, and the user decides again with that in view. */
+  private async assertCurrent(): Promise<void> {
+    const onDisk = await this.env.store.metaStamp(this.folder)
+    if (onDisk === undefined || this.known.has(onDisk)) return
+    this.env.release(this)
+    this.env.replace(this)
+    throw new Error(t("session.replaced"))
+  }
+
+  /** Gives way to the state another computer left on disk, adding what the model wrote here meanwhile: it took time and was paid for. */
+  private async handOver(): Promise<void> {
+    const meta = await this.env.store.readMeta(this.folder)
+    const minutes = [...this.made.minutes].filter((path) => !meta.minutes.includes(path))
+    meta.minutes.push(...minutes)
+    let added = minutes.length
+    for (const stage of this.made.stages) {
+      const at = meta.summaries.findIndex((s) => s.startMs === stage.startMs && s.endMs === stage.endMs)
+      if (at >= 0 && meta.summaries[at].status !== "done") meta.summaries[at] = { ...structuredClone(stage), index: meta.summaries[at].index }
+      else if (at < 0 && !meta.summaries.some((s) => s.index === stage.index)) meta.summaries.push(structuredClone(stage))
+      else continue
+      added++
+    }
+    if (added) await this.env.store.saveMeta(this.folder, { ...meta, updatedAt: new Date().toISOString() })
+    this.env.replace(this)
+  }
+
   private assertHere(): void {
     if (this.retired) throw new Error(t("session.replaced"))
     if (this.elsewhere) throw new Error(t("session.elsewhere"))
@@ -319,6 +347,7 @@ export class MeetingSession extends Events {
   stop(): Promise<void> {
     return this.serialize(async () => {
       this.assertHere()
+      if (this.meta.status !== "recording") await this.assertCurrent()
       if (this.meta.status === "recording") await this.endRun("stopping")
       else if (!["paused", "interrupted", "stopping"].includes(this.meta.status)) return
       this.env.release(this)
@@ -345,6 +374,7 @@ export class MeetingSession extends Events {
   private async doStart(): Promise<void> {
     this.assertHere()
     if (this.meta.status === "recording" || this.meta.status === "stopping") return
+    await this.assertCurrent()
     const blocked = this.env.claim(this)
     if (blocked) throw new Error(blocked)
     const settings = this.env.settings()
@@ -805,6 +835,7 @@ export class MeetingSession extends Events {
     this.trigger("speakers")
     this.emitChange()
     await this.saveNow()
+    this.assertHere()
     const written = [await this.publishSummary(), await this.writeLegend()]
     if (written.includes(false)) throw new Error(this.error)
   }
@@ -974,6 +1005,7 @@ export class MeetingSession extends Events {
       if (this.meta.arrangement?.stages.includes(record.index)) this.meta.arrangement = undefined
       record.raw = content ? undefined : text
       record.status = "done"
+      this.made.stages.add(record)
       record.error = undefined
       record.model = llm.model
       record.createdAt = new Date().toISOString()
@@ -1297,6 +1329,7 @@ export class MeetingSession extends Events {
       ].join("\n")
       this.assertHere()
       await this.env.store.write(path, doc)
+      this.made.minutes.add(path)
       this.meta.minutes.push(path)
       this.minutes = { status: "idle" }
       await this.saveNow()
@@ -1395,7 +1428,8 @@ export class MeetingSession extends Events {
     this.known.add(snapshot.updatedAt)
     await this.writeIo(async () => {
       const onDisk = force ? undefined : await this.env.store.metaStamp(this.folder)
-      if (onDisk !== undefined && !this.known.has(onDisk)) return this.env.replace(this)
+      // While a recording starts or ends here, what it saves at the end counts.
+      if (onDisk !== undefined && !this.known.has(onDisk)) return this.transition ? undefined : this.handOver()
       await this.env.store.saveMeta(this.folder, snapshot)
     })
   }
@@ -1426,6 +1460,8 @@ export class MeetingSession extends Events {
     let changed = false
     if (LIVE.has(meta.status)) {
       meta.status = "interrupted"
+      // News for the other computers, which tell states apart by this.
+      meta.updatedAt = new Date().toISOString()
       changed = true
       const kept: AudioSegment[] = []
       for (const segment of meta.segments) {

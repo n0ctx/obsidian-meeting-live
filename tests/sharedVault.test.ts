@@ -5,6 +5,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { chooseMicrophone, chosenMicrophone, machineId } from "../src/machine.ts"
+import { AudioCapture } from "../src/audio/capture.ts"
+import { SegmentRecorder } from "../src/audio/recorder.ts"
 import { MeetingManager } from "../src/meeting/manager.ts"
 import { isCardHeading, summaryRegion, summaryRegions, withCardHeadings } from "../src/meeting/noteSummary.ts"
 import { MeetingStore, noteName } from "../src/meeting/store.ts"
@@ -51,7 +53,7 @@ async function vault(meta: MeetingMeta, machine = "here") {
   dirs.push(base)
   const adapter = new DiskAdapter(base)
   const calls = { model: 0 }
-  const app = { vault: { adapter, getFileByPath: () => null, on: () => ({}), offref: () => undefined }, workspace: { getLeavesOfType: () => [] } }
+  const app = { vault: { adapter, getFileByPath: () => null, on: () => ({}), offref: () => undefined }, workspace: { getLeavesOfType: () => [] }, fileManager: {} }
   const store = new MeetingStore(app as never, () => "Meetings")
   await adapter.mkdir("Meetings/Weekly/audio")
   const write = async (next: MeetingMeta, transcript = "[00:00:08] hello ^t8000-9000\n\n") => {
@@ -60,7 +62,7 @@ async function vault(meta: MeetingMeta, machine = "here") {
   }
   await write(meta)
   const env = {
-    settings: () => ({ ...DEFAULT_SETTINGS }), machine: () => machine, microphone: async () => "", llmConsented: () => true,
+    settings: () => ({ ...DEFAULT_SETTINGS }), machine: () => machine, microphone: async () => "", asr: () => ({ id: "none", name: "", connect: null }), asrContextConsented: () => true, asrConsented: () => true, llmConsented: () => true,
     llm: () => ({ problem: undefined, model: "m", target: "t", complete: async () => (calls.model++, "{}") }),
   }
   const manager = new MeetingManager(store, env as never)
@@ -169,6 +171,69 @@ test("a change saved before the sync was noticed gives way to it, whatever the o
     const now = (await v.manager.get(session.id))!
     assert.deepEqual([now.meta.title, now.meta.segments.length, (JSON.parse(await v.text()) as MeetingMeta).title], ["Newer", 2, "Newer"])
   }
+})
+
+test("starting or ending a meeting another computer has changed shows the change first", async () => {
+  for (const act of ["start", "stop"] as const) {
+    const v = await vault(meeting({ status: "interrupted", machine: "here" }))
+    const session = (await v.manager.get("m-20270101-abc123"))!
+    await v.write(two())
+    const before = await v.text()
+    await assert.rejects(session[act](), /重新读取/)
+    assert.equal(await v.text(), before)
+    assert.equal((await v.manager.get(session.id))!.meta.segments.length, 2)
+  }
+})
+
+test("a change synced while the microphone opens does not cut the recording off from its session", async (t) => {
+  const v = await vault(meeting({ status: "ended" }))
+  const session = (await v.manager.get("m-20270101-abc123"))!
+  let open: () => void = () => undefined
+  const opened = new Promise<void>((resolve) => (open = resolve))
+  t.mock.method(AudioCapture, "open", async () => (await opened, { sampleRate: 16000, channels: 1, deviceLabel: "", close: async () => undefined }))
+  t.mock.method(SegmentRecorder, "create", async () => ({ write: () => undefined, close: async () => undefined }))
+  const starting = session.start()
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  await v.write(two())
+  session.setCollapsed(true)
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  open()
+  await starting
+  assert.deepEqual([session.readOnly, session.status], [false, "recording"])
+  await session.stop()
+  assert.equal((JSON.parse(await v.text()) as MeetingMeta).status, "ended")
+  v.manager.shutdown()
+})
+
+test("minutes written while another computer changed the meeting are listed in the newer state", async () => {
+  const v = await vault(meeting({ status: "ended" }))
+  const session = (await v.manager.get("m-20270101-abc123"))!
+  const writing = session.generateMinutes("prompt", [])
+  await v.write(two())
+  await writing
+  const saved = JSON.parse(await v.text()) as MeetingMeta
+  assert.deepEqual([saved.title, saved.segments.length, saved.minutes.length], ["Newer", 2, 1])
+})
+
+test("a meeting folder renamed here or by another computer is still found", async () => {
+  const v = await vault(meeting({ status: "ended" }))
+  const session = (await v.manager.get("m-20270101-abc123"))!
+  await fs.rename(v.adapter.getFullPath("Meetings/Weekly"), v.adapter.getFullPath("Meetings/Moved"))
+  await v.adapter.write("Meetings/Moved/meeting.json", JSON.stringify(two({ title: "Moved" })))
+  await v.manager.refresh("Meetings/Moved/meeting.json")
+  const moved = (await v.manager.get(session.id))!
+  assert.deepEqual([moved.folder, moved.meta.title], ["Meetings/Moved", "Moved"])
+  await fs.rename(v.adapter.getFullPath("Meetings/Moved"), v.adapter.getFullPath("Meetings/Again"))
+  moved.folder = "Meetings/Again"
+  await v.adapter.write("Meetings/Again/meeting.json", JSON.stringify(two({ title: "Again", updatedAt: "2027-01-01T03:00:00.000Z" })))
+  await v.manager.refresh("Meetings/Again/meeting.json")
+  assert.equal((await v.manager.get(session.id))!.meta.title, "Again")
+})
+
+test("recovering from a crash is news to the other computers", async () => {
+  const v = await vault(meeting({ machine: "here" }))
+  await v.manager.load()
+  assert.notEqual((JSON.parse(await v.text()) as MeetingMeta).updatedAt, meeting({}).updatedAt)
 })
 
 test("a sync that finds a line open for editing is taken in once the edit is over", async () => {
