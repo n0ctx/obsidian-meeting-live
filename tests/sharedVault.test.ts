@@ -116,8 +116,97 @@ test("taken over, it is this computer's, with the recording that is not here kep
   const v = await vault(meeting({ machine: "other" }))
   const session = (await v.manager.get("m-20270101-abc123"))!
   await session.takeOver()
+  const mine = (await v.manager.get(session.id))!
   const saved = JSON.parse(await v.text()) as MeetingMeta
-  assert.deepEqual([session.elsewhere, saved.status, saved.machine, saved.segments.length, saved.segments[0].durationMs], [false, "interrupted", "here", 1, 300_000])
+  assert.deepEqual([mine.elsewhere, saved.status, saved.machine, saved.segments.length, saved.segments[0].durationMs], [false, "interrupted", "here", 1, 300_000])
+})
+
+test("taking over goes by what is on disk, and leaves a partly synced recording as it is", async () => {
+  const wav = meeting({ machine: "other" })
+  wav.segments[0] = { ...wav.segments[0], file: "Meetings/Weekly/audio/a.wav", format: "wav" }
+  const v = await vault(wav)
+  await v.adapter.write("Meetings/Weekly/audio/a.wav", "x".repeat(5000))
+  const first = (await v.manager.get(wav.id))!
+  await first.takeOver()
+  assert.equal((await v.adapter.read("Meetings/Weekly/audio/a.wav")), "x".repeat(5000))
+  assert.equal((await v.manager.get(wav.id))!.durationMs, 300_000)
+
+  const w = await vault(meeting({ machine: "other" }))
+  const stale = (await w.manager.get(wav.id))!
+  await w.write(meeting({ machine: "other", status: "ended", title: "Newer", updatedAt: "2027-01-01T02:00:00.000Z" }))
+  await stale.takeOver()
+  const now = (await w.manager.get(wav.id))!
+  assert.deepEqual([now.status, now.meta.title, now.meta.machine], ["ended", "Newer", "other"])
+})
+
+const LATER = "2027-01-01T02:00:00.000Z"
+const two = (over: Partial<MeetingMeta> = {}) => {
+  const meta = meeting({ status: "ended", title: "Newer", updatedAt: LATER, ...over })
+  return { ...meta, segments: [...meta.segments, { ...meta.segments[0], file: "Meetings/Weekly/audio/2.ogg", startMs: 300_000 }] }
+}
+
+test("a session whose meeting was replaced can change nothing any more", async () => {
+  const v = await vault(meeting({ status: "ended" }))
+  const old = (await v.manager.get("m-20270101-abc123"))!
+  await v.write(two())
+  await v.manager.refresh("Meetings/Weekly/meeting.json")
+  const before = await v.text()
+  assert.throws(() => old.editUtterance(old.utterances[0], "other words"), /重新读取/)
+  await assert.rejects(old.nameSpeakers([]), /重新读取/)
+  await assert.rejects(old.start(), /重新读取/)
+  old.rename("Old")
+  await old.saveNow()
+  assert.equal(await v.text(), before)
+})
+
+test("a change saved before the sync was noticed gives way to it, whatever the other computer's clock says", async () => {
+  for (const updatedAt of [LATER, "2020-01-01T00:00:00.000Z"]) {
+    const v = await vault(meeting({ status: "ended" }))
+    const session = (await v.manager.get("m-20270101-abc123"))!
+    await v.write(two({ updatedAt }))
+    session.setCollapsed(true)
+    await session.saveNow()
+    const now = (await v.manager.get(session.id))!
+    assert.deepEqual([now.meta.title, now.meta.segments.length, (JSON.parse(await v.text()) as MeetingMeta).title], ["Newer", 2, "Newer"])
+  }
+})
+
+test("a sync that finds a line open for editing is taken in once the edit is over", async () => {
+  const v = await vault(meeting({ status: "ended" }))
+  const session = (await v.manager.get("m-20270101-abc123"))!
+  session.editing = true
+  await v.write(two())
+  await v.manager.refresh("Meetings/Weekly/meeting.json")
+  assert.equal(v.manager.loaded(session.id), session)
+  session.editing = false
+  v.manager.settle()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal((await v.manager.get(session.id))!.meta.title, "Newer")
+})
+
+test("an older version's recording stays the other computer's when its audio arrives, until it has ended", async () => {
+  const v = await vault(meeting({}))
+  assert.ok((await v.manager.get("m-20270101-abc123"))!.elsewhere)
+  await v.adapter.write("Meetings/Weekly/audio/Weekly audio 01.ogg", "x")
+  const more = "[00:00:08] hello ^t8000-9000\n\n[00:00:10] more ^t10000-11000\n\n"
+  await v.write(meeting({}), more)
+  await v.manager.refresh("Meetings/Weekly/Weekly Raw transcript.md")
+  const second = (await v.manager.get("m-20270101-abc123"))!
+  assert.deepEqual([second.elsewhere, second.isLive, second.utterances.length], [true, false, 2])
+  await v.write(two(), more)
+  await v.manager.refresh("Meetings/Weekly/meeting.json")
+  assert.equal((await v.manager.get(second.id))!.status, "ended")
+})
+
+test("a transcript that arrives after meeting.json is read; the same one again is no news", async () => {
+  const v = await vault(meeting({ status: "ended" }))
+  const session = (await v.manager.get("m-20270101-abc123"))!
+  const path = "Meetings/Weekly/Weekly Raw transcript.md"
+  await v.manager.refresh(path)
+  assert.equal(v.manager.loaded(session.id), session)
+  await v.adapter.append(path, "[00:00:10] more ^t10000-11000\n\n")
+  await v.manager.refresh(path)
+  assert.equal((await v.manager.get(session.id))!.utterances.length, 2)
 })
 
 test("a meeting this computer was recording when it crashed is still recovered", async () => {
@@ -134,6 +223,9 @@ test("stages another computer has still to summarize are left to it", async () =
   const session = (await v.manager.get("m-20270101-abc123"))!
   await new Promise((resolve) => setImmediate(resolve))
   assert.deepEqual([v.calls.model, session.meta.summaries[0].status, (await v.text()) === before], [0, "pending", true])
+  assert.equal(session.summarizeNow(), true, "asked for here, they are written here")
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.ok(v.calls.model > 0)
 })
 
 test("files checked out with CRLF line ends read as they did", () => {

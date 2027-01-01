@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createServer as createHttp } from "node:http"
 import { connect, createServer, type AddressInfo, type Socket } from "node:net"
-import { after, test } from "node:test"
+import { after, mock, test } from "node:test"
 import type WebSocket from "ws"
 import { parseRoutes, systemWebSocket } from "../src/asr/providers/network.ts"
 import { fakeWs } from "./support/fakeWs.ts"
@@ -117,4 +117,17 @@ test("closing a socket that is still waiting for its proxy leaves no connection 
   socket.terminate()
   assert.match(await ended, /closed before the connection/)
   while (connections) await new Promise((r) => setTimeout(r, 5))
+})
+
+test("a server that takes the connection and never answers ends in the handshake's time limit, and so does a proxy lookup that hangs", async () => {
+  const silent = createServer((socket) => socket.on("error", () => undefined).resume())
+  const port = await listen(silent)
+  assert.match(await outcome(systemWebSocket(`ws://0.0.0.0:${port}/`, { handshakeTimeout: 200 }, async () => "DIRECT")), /timed out/)
+  const service = await greeting()
+  mock.timers.enable({ apis: ["setTimeout"] })
+  const heard = outcome(systemWebSocket(service.url.replace("127.0.0.1", "0.0.0.0"), {}, () => new Promise(() => undefined)))
+  await new Promise((resolve) => setImmediate(resolve))
+  mock.timers.tick(10_000)
+  mock.timers.reset()
+  assert.equal(await heard, "hello")
 })

@@ -46,7 +46,7 @@ const STATUS_LABEL = {
 } as const satisfies Record<MeetingStatus, Key>
 
 /** Events that must not reach the editor, so interacting with the card never moves the cursor into the block. */
-const ISOLATED_EVENTS = ["mousedown", "pointerdown", "keydown", "keyup", "keypress", "beforeinput", "input", "paste", "cut", "dragstart", "drop"]
+const ISOLATED_EVENTS = ["mousedown", "pointerdown", "keydown", "keyup", "keypress", "beforeinput", "input", "paste", "cut", "dragstart", "drop"] as const
 
 export function parseBlockId(source: string): string | undefined {
   return /^\s*id\s*:\s*(m-[\w-]+)\s*$/m.exec(source)?.[1]
@@ -95,7 +95,7 @@ export class MeetingCard extends MarkdownRenderChild {
   private async mount(): Promise<void> {
     const el = this.containerEl
     el.addClass("ml-host")
-    for (const type of ISOLATED_EVENTS) el.addEventListener(type, (e) => e.stopPropagation())
+    for (const type of ISOLATED_EVENTS) this.registerDomEvent(el, type, (e) => e.stopPropagation())
     const placeholder = el.createDiv({ cls: "ml-card is-loading" })
     placeholder.createDiv({ cls: "ml-loading-bar" })
     // A meeting that cannot be read (a damaged meeting.json) shows as missing, with the way to look again, instead of a card stuck loading.
@@ -138,7 +138,8 @@ export class MeetingCard extends MarkdownRenderChild {
     this.refs.push([this.host.manager, this.host.manager.on("replaced", (id) => id === this.id && this.rerender())])
     this.registerInterval(window.setInterval(() => this.tick(), 500))
     // Meetings summarized before summaries moved into the note get their section written once.
-    if (session.meta.summaries.some((s) => s.status === "done")) void session.publishSummary()
+    // Not for another computer's meeting, which that one may be writing at this moment.
+    if (this.host.manager.isMine(session.meta) && session.meta.summaries.some((s) => s.status === "done")) void session.publishSummary()
   }
 
   override onunload(): void {
@@ -192,9 +193,10 @@ export class MeetingCard extends MarkdownRenderChild {
   }
 
   private rerender(): void {
-    this.onunload()
+    // All of it, or every rebuild would leave its timers and listeners behind.
+    this.unload()
     this.containerEl.empty()
-    this.onload()
+    this.load()
   }
 
   private build(): void {

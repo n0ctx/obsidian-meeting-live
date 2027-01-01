@@ -174,6 +174,11 @@ export class MeetingStore {
     }
   }
 
+  /** When the meeting.json on disk says it was written; undefined when it cannot be read. */
+  async metaStamp(folder: string): Promise<string | undefined> {
+    return this.readMeta(folder).then((meta) => meta.updatedAt, () => undefined)
+  }
+
   async readTranscript(path: string): Promise<string> {
     return (await this.adapter.exists(path)) ? this.adapter.read(path) : ""
   }

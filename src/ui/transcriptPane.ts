@@ -93,13 +93,14 @@ export class TranscriptPane {
   }
 
   private startEdit(u: Utterance, said: HTMLElement, at: number): void {
-    if (this.session.elsewhere) return void new Notice(t("session.elsewhere"))
+    if (this.session.readOnly) return void new Notice(t("session.elsewhere"))
     this.finishEdit(true)
     this.clearRemember()
     // The placeholder names the field for a screen reader; Obsidian would draw an aria-label as a tooltip over the next line.
     const area = createEl("textarea", { cls: "ml-edit", attr: { rows: "1", spellcheck: "false", placeholder: t("transcript.edit", formatClock(u.startMs)) } })
     area.value = u.text
     this.edit = { u, shown: u.text, said, area }
+    this.session.editing = true
     const grow = () => {
       area.setCssProps({ height: "auto" })
       area.setCssProps({ height: `${area.scrollHeight}px` })
@@ -128,7 +129,8 @@ export class TranscriptPane {
     if (!edit) return
     // Cleared first: taking the text area out of the page blurs it, which comes back here.
     this.edit = undefined
-    const pairs = save ? this.session.editUtterance(edit.u, edit.area.value, edit.shown) : []
+    this.session.editing = false
+    const pairs = save && !this.session.readOnly ? this.session.editUtterance(edit.u, edit.area.value, edit.shown) : []
     edit.said.setText(edit.u.text)
     edit.area.replaceWith(edit.said)
     if (this.redrawDue) this.renderAll()

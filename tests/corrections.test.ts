@@ -68,6 +68,7 @@ function liveSession(t: TestContext, note: { text: string }, settings = DEFAULT_
       appendTranscript: async (path: string, text: string) => void (files[path] = (files[path] ?? "") + text),
       readTranscript: async (path: string) => files[path] ?? "",
       write: async (path: string, text: string) => void (files[path] = text),
+      metaStamp: async () => undefined,
       saveMeta: async () => undefined,
       readNote: async () => note.text,
       onNoteModified: (listener: (path: string) => void) => (watchers.push(listener), () => watchers.splice(watchers.indexOf(listener), 1)),

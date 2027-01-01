@@ -91,6 +91,7 @@ export const en: Dictionary = {
   // ---- meetings
   "session.micLost": "The microphone was disconnected and the meeting is paused. Reconnect the device and press continue.",
   "session.elsewhere": "This meeting is being recorded on another computer. Continue it on this computer first, from its card.",
+  "session.replaced": "This meeting was changed on another computer and has been read again. Your last change here was not saved; please make it again.",
   "session.wavFallback": (message) => `${message}. Continuing in WAV.`,
   "session.arrangeUnreadable": "The grouping by topic the model returned could not be read",
   "session.noTranscript": "There is no transcript to use yet",
@@ -398,7 +399,7 @@ export const en: Dictionary = {
   "card.menu.restore": "Restore recognized text",
   "card.menu.copyId": "Copy meeting ID",
   "card.menu.settings": "Meeting Live settings",
-  "card.alert.interrupted": (clock) => `The last recording was interrupted unexpectedly. ${clock} of audio and every confirmed transcript line were recovered. You can resume recording, or end the meeting and complete the summaries.`,
+  "card.alert.interrupted": (clock) => `The last recording was interrupted unexpectedly. ${clock} of audio and every confirmed transcript line are kept. You can resume recording, or end the meeting and complete the summaries.`,
   "card.alert.elsewhere": "Being recorded on another computer, as of the last sync. This card updates with each sync. Only continue here if that recording has stopped.",
   "card.alert.takeOver": "Continue on this computer",
   "card.alert.dismiss": "Dismiss",

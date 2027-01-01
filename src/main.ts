@@ -118,7 +118,7 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
     })
     this.registerEvent(this.manager.on("active", () => bar.render()))
     this.registerEvent(this.manager.on("session-change", () => bar.render()))
-    this.registerInterval(window.setInterval(() => bar.render(), 1000))
+    this.registerInterval(window.setInterval(() => (bar.render(), this.manager.settle()), 1000))
     // Switching notes empties a tab for a moment, so what is on screen is looked at once that is over.
     const checkSight = debounce(() => bar.checkSight(), 300, true)
     this.registerEvent(this.app.workspace.on("layout-change", checkSight))
@@ -135,7 +135,10 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
       for (const path of synced) inBackground(this.manager.refresh(path))
       synced.clear()
     }, 1000, true)
-    this.registerEvent(this.app.vault.on("modify", (file) => file.path.startsWith(`${normalizePath(this.settings.folder)}/`) && (synced.add(file.path), refresh())))
+    const changed = (path: string) => path.startsWith(`${normalizePath(this.settings.folder)}/`) && (synced.add(path), refresh())
+    this.registerEvent(this.app.vault.on("modify", (file) => changed(file.path)))
+    // Git and some sync clients put a new file in the old one's place.
+    this.app.workspace.onLayoutReady(() => this.registerEvent(this.app.vault.on("create", (file) => changed(file.path))))
     this.register(() => refresh.cancel())
     this.registerEvent(this.app.vault.on("delete", (file) => void this.endDetachedMeeting(file.path)))
     this.registerEvent(
@@ -232,6 +235,7 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
   }
 
   async openSpeakers(session: MeetingSession, u?: Utterance): Promise<void> {
+    if (session.readOnly) return void new Notice(t("session.elsewhere"))
     const voice = u && session.voices.find((v) => v.lines.includes(u))
     const names = [...new Set([...session.openGuesses.map((g) => g.name), ...(session.meta.speakers ?? []).map((s) => s.name), ...(await session.noteNames())])].filter((n) => n !== session.meta.title)
     new SpeakersModal(this.app, session, {

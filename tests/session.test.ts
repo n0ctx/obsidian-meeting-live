@@ -37,6 +37,7 @@ function setup(resolve: () => ResolvedLive, override: Partial<SessionEnv> = {}) 
       audioFile: async (folder: string, _name: string | undefined, n: number, format: string) => `${folder}/audio/${n}.${format}`,
       fullPath: (path: string) => `/vault/${path}`,
       appendTranscript: async () => undefined,
+      metaStamp: async () => undefined,
       saveMeta: async () => undefined,
       readNote: async () => "",
       onNoteModified: () => () => undefined,

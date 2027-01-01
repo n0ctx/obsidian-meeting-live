@@ -86,6 +86,7 @@ function session(meta: Partial<MeetingMeta>) {
   const env = {
     store: {
       path: (dir: string, name: string) => `${dir}/${name}`,
+      metaStamp: async () => undefined,
       saveMeta: async () => undefined,
       renameMeeting: async (dir: string, from: string, base: string) => {
         calls.push([dir, from, base])

@@ -55,6 +55,8 @@ export interface SessionEnv {
   machine: () => string
   /** The input device to record from; "" is the system's default. */
   microphone: () => Promise<string>
+  /** Another computer's newer state is on disk, or this session was taken over: it is read again in this one's place. */
+  replace: (session: MeetingSession) => void
   /** Ensures only one meeting records at a time; returns an error message if blocked. */
   claim: (session: MeetingSession) => string | undefined
   release: (session: MeetingSession) => void
@@ -129,6 +131,10 @@ export class MeetingSession extends Events {
    * computer wrote would meet what the other one writes. Its state reads as interrupted until it is taken over (see takeOver).
    */
   elsewhere = false
+  private retired = false
+  /** A line of the transcript is open for editing in a card. */
+  editing = false
+  private readonly known = new Set<string>()
 
   private readonly env: SessionEnv
   private capture: AudioCapture | undefined
@@ -160,6 +166,7 @@ export class MeetingSession extends Events {
   constructor(env: SessionEnv, folder: string, meta: MeetingMeta, transcript: string, elsewhere = false) {
     super()
     this.elsewhere = elsewhere
+    this.known.add(meta.updatedAt)
     if (elsewhere) meta.status = "interrupted"
     this.env = env
     this.folder = folder
@@ -182,7 +189,7 @@ export class MeetingSession extends Events {
 
   /** Work is under way whose outcome is not saved yet. */
   get busy(): boolean {
-    return this.isLive || !!this.transition || this.queueRunning || this.arranging || this.saveTimer !== undefined || this.saveState === "saving" || this.minutes.status === "running" || this.guessing.status === "running"
+    return this.isLive || this.editing || !!this.transition || this.queueRunning || this.arranging || this.saveTimer !== undefined || this.saveState === "saving" || this.minutes.status === "running" || this.guessing.status === "running"
   }
 
   get durationMs(): number {
@@ -253,20 +260,46 @@ export class MeetingSession extends Events {
 
   // ---------------------------------------------------------------- lifecycle
 
-  /** Makes a meeting another computer was recording this one's: the user says that recording is over. */
+  /**
+   * Makes a meeting another computer was recording this one's: the user says that recording is over. What is on disk counts, which a
+   * sync may just have renewed, and the meeting is read from there again. Audio is left alone: here it may be a part of what there is.
+   */
   async takeOver(): Promise<void> {
-    if (!this.elsewhere) return
-    const meta = structuredClone(this.meta)
-    meta.status = "recording"
-    await MeetingSession.recover(this.env.store, meta)
-    this.meta = meta
-    this.meta.machine = this.env.machine()
-    this.elsewhere = false
-    await this.saveNow()
-    this.emitChange()
+    if (!this.elsewhere || this.retired) return
+    const meta = await this.env.store.readMeta(this.folder)
+    if (LIVE.has(meta.status)) {
+      await MeetingSession.recover(this.env.store, meta, false)
+      meta.machine = this.env.machine()
+      meta.updatedAt = new Date().toISOString()
+      await this.env.store.saveMeta(this.folder, meta)
+    }
+    this.env.replace(this)
+  }
+
+  /** Nothing may be changed through this session: another computer has the meeting, or a newer state of it took this one's place. */
+  get readOnly(): boolean {
+    return this.elsewhere || this.retired
+  }
+
+  /** A newer state read from disk takes this session's place; whoever still holds it can change nothing any more. */
+  retire(): void {
+    this.retired = true
+    this.shutdown()
+  }
+
+  /** Whether a state of the meeting on disk is one this session has read or written itself. */
+  knows(updatedAt: string): boolean {
+    return this.known.has(updatedAt)
+  }
+
+  /** Whether the transcript as it is on disk says what this session has in memory. */
+  saysTheSame(transcript: string): boolean {
+    const plain = (list: Utterance[]) => JSON.stringify(list.map((u) => [blockId(u), u.speaker, u.text]))
+    return plain(parseTranscript(transcript)) === plain(parseTranscript(this.utterances.map((u) => utteranceLine(u)).join("")))
   }
 
   private assertHere(): void {
+    if (this.retired) throw new Error(t("session.replaced"))
     if (this.elsewhere) throw new Error(t("session.elsewhere"))
   }
 
@@ -292,7 +325,8 @@ export class MeetingSession extends Events {
       this.stopWatchingNote()
       this.enqueueSummary(this.durationMs, "final")
       this.meta.status = "ended"
-      await this.saveNow()
+      // What was recorded here counts, whatever another computer made of the meeting meanwhile.
+      await this.saveNow(true)
       this.emitChange()
       // The last stage's run arranges the topics; without one (nothing was said since the stage before) they still are to be.
       void this.runQueue()
@@ -684,6 +718,7 @@ export class MeetingSession extends Events {
    * the user to say whether they hold for the whole meeting.
    */
   editUtterance(u: Utterance, typed: string, shown: string = u.text): Correction[] {
+    this.assertHere()
     const text = typed.replace(/\s+/g, " ").trim()
     if (!text || text === shown) return []
     const id = blockId(u)
@@ -699,6 +734,7 @@ export class MeetingSession extends Events {
 
   /** Corrects these words in the whole transcript and in every sentence to come, and has the recognizer favour the right ones. */
   rememberCorrections(pairs: Correction[]): Remembered {
+    this.assertHere()
     const before = this.meta.learned
     // A new pair replaces an earlier one for the same word, and its own reverse, which would undo it.
     const kept = (before ?? []).filter((old) => !pairs.some((p) => p.from === old.from || (p.from === old.to && p.to === old.from)))
@@ -763,6 +799,7 @@ export class MeetingSession extends Events {
    * the transcript file that says who S1, S2, … are. The stored text keeps its labels, so a wrong name is put right the same way.
    */
   async nameSpeakers(changes: SpeakerName[]): Promise<void> {
+    this.assertHere()
     this.meta.speakers = withNames(this.meta.speakers, changes)
     this.meta.speakerGuesses = this.openGuesses.length ? this.openGuesses : undefined
     this.trigger("speakers")
@@ -848,8 +885,11 @@ export class MeetingSession extends Events {
   summarizeNow(): boolean {
     this.assertHere()
     const before = this.meta.summaries.length
+    // Stages another computer left unfinished wait to be asked for.
+    const waiting = !!this.nextPending()
     this.enqueueSummary(this.durationMs, "manual")
-    return this.meta.summaries.length > before
+    if (waiting) void this.runQueue()
+    return waiting || this.meta.summaries.length > before
   }
 
   private enqueueSummary(cutoff: number, trigger: SummaryRecord["trigger"]): void {
@@ -882,7 +922,7 @@ export class MeetingSession extends Events {
   }
 
   async runQueue(): Promise<void> {
-    if (this.elsewhere) return
+    if (this.readOnly) return
     if (this.queueRunning) {
       this.cutJoin?.()
       return
@@ -892,11 +932,11 @@ export class MeetingSession extends Events {
       // Records wait as pending, not failed, while consent is missing: nothing is lost, and they run once the user agrees.
       let live: boolean
       do {
-        for (let record = this.nextPending(); record && this.llmConsented; record = this.nextPending()) await this.runSummary(record)
+        for (let record = this.nextPending(); record && this.llmConsented && !this.retired; record = this.nextPending()) await this.runSummary(record)
         live = this.isLive
         await (live ? this.joinTopics() : this.arrangeTopics())
         // A stage may have been cut or retried in the meantime, or the meeting may have ended.
-      } while ((this.nextPending() && this.llmConsented) || (live && !this.isLive))
+      } while (!this.retired && ((this.nextPending() && this.llmConsented) || (live && !this.isLive)))
     } catch (error) {
       // Callers start the queue and do not wait for it; what a record's own handling missed is logged, not an unhandled rejection.
       console.error("[meeting-live]", error)
@@ -1255,6 +1295,7 @@ export class MeetingSession extends Events {
         text,
         "",
       ].join("\n")
+      this.assertHere()
       await this.env.store.write(path, doc)
       this.meta.minutes.push(path)
       this.minutes = { status: "idle" }
@@ -1317,7 +1358,7 @@ export class MeetingSession extends Events {
 
   /** Whether it was written; a failure is shown by the card. */
   private writeIo(task: () => Promise<void>): Promise<boolean> {
-    if (this.elsewhere) return Promise.resolve(false)
+    if (this.readOnly) return Promise.resolve(false)
     this.saveState = "saving"
     const done = this.io
       .then(task)
@@ -1345,12 +1386,18 @@ export class MeetingSession extends Events {
     }, SAVE_DEBOUNCE_MS)
   }
 
-  async saveNow(): Promise<void> {
+  /** Writes meeting.json, unless another computer changed it since and nothing is recorded here (`force` for when that just ended). */
+  async saveNow(force = this.isLive): Promise<void> {
     if (this.saveTimer) window.clearTimeout(this.saveTimer)
     this.saveTimer = undefined
     this.meta.updatedAt = new Date().toISOString()
     const snapshot = structuredClone(this.meta)
-    await this.writeIo(() => this.env.store.saveMeta(this.folder, snapshot))
+    this.known.add(snapshot.updatedAt)
+    await this.writeIo(async () => {
+      const onDisk = force ? undefined : await this.env.store.metaStamp(this.folder)
+      if (onDisk !== undefined && !this.known.has(onDisk)) return this.env.replace(this)
+      await this.env.store.saveMeta(this.folder, snapshot)
+    })
   }
 
   /** Called on plugin unload. Closes files promptly; anything unfinished is repaired on next launch. */
@@ -1375,7 +1422,7 @@ export class MeetingSession extends Events {
   }
 
   /** Repairs state left by a crash or quit while recording. */
-  static async recover(store: MeetingStore, meta: MeetingMeta): Promise<boolean> {
+  static async recover(store: MeetingStore, meta: MeetingMeta, repair = true): Promise<boolean> {
     let changed = false
     if (LIVE.has(meta.status)) {
       meta.status = "interrupted"
@@ -1383,7 +1430,7 @@ export class MeetingSession extends Events {
       const kept: AudioSegment[] = []
       for (const segment of meta.segments) {
         // A file that is not here keeps its place: vaults are often synced without their audio, and the transcript's times count from it.
-        if (segment === meta.segments[meta.segments.length - 1] && (await store.exists(segment.file))) {
+        if (repair && segment === meta.segments[meta.segments.length - 1] && (await store.exists(segment.file))) {
           try {
             const duration = await repairSegment(store.fullPath(segment.file), segment.format, segment.sampleRate, segment.channels)
             if (duration > 0) segment.durationMs = duration

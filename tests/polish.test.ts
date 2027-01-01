@@ -176,6 +176,7 @@ function setup(cleanup: TranscriptCleanup, polish: () => string = () => TIDIED, 
   const env = {
     store: {
       path: (folder: string, name: string) => `${folder}/${name}`,
+      metaStamp: async () => undefined,
       saveMeta: async () => undefined,
       readNote: async (path: string) => files[path] ?? "",
       readTranscript: async (path: string) => files[path] ?? "",

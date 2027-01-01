@@ -20,6 +20,7 @@ function setup(reply: (messages: ChatMessage[]) => string) {
   const env = {
     store: {
       path: (folder: string, name: string) => `${folder}/${name}`,
+      metaStamp: async () => undefined,
       saveMeta: async () => undefined,
       readTranscript: async (path: string) => files[path] ?? "",
       write: async (path: string, content: string) => void (files[path] = content),

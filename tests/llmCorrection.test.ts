@@ -27,6 +27,7 @@ function setup(fixes: () => string, hotwords = "蓝箭\n章帆") {
   const env = {
     store: {
       path: (folder: string, name: string) => `${folder}/${name}`,
+      metaStamp: async () => undefined,
       saveMeta: async () => undefined,
       readNote: async (path: string) => files[path] ?? "",
       readTranscript: async (path: string) => files[path] ?? "",

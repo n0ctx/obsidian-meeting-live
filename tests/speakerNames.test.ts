@@ -218,6 +218,7 @@ function meeting(reply: (kind: string) => string | Error = () => '{"speakers":[]
       readTranscript: async (path: string) => files.get(path) ?? "",
       write: async (path: string, text: string) => void files.set(path, text),
       uniquePath: async (folder: string, name: string) => `${folder}/${name}.md`,
+      metaStamp: async () => undefined,
       saveMeta: async (folder: string, saved: MeetingMeta) => void files.set(`${folder}/meeting.json`, JSON.stringify(saved)),
       renameMeeting: async (folder: string, from: string) => ({ folder, name: from }),
       editNote: async (path: string, edit: (c: string) => { from: number; to: number; text: string } | undefined) => {

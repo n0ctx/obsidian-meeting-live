@@ -4,13 +4,13 @@ import { providerNameIn } from "../asr/providers/registry.ts"
 import { noteLang } from "./labels.ts"
 import { upgradeSummaries } from "../llm/summary.ts"
 import { MeetingSession, requeue, type SessionEnv } from "./session.ts"
-import { newMeetingId, transcriptFileName, type MeetingStore } from "./store.ts"
+import { META_FILE, newMeetingId, transcriptFileName, type MeetingStore } from "./store.ts"
 import { localTimestamp, type MeetingMeta } from "./types.ts"
 
 /** Owns every meeting runtime for the lifetime of the plugin, independent of rendered views. */
 export class MeetingManager extends Events {
   private readonly store: MeetingStore
-  private readonly env: Omit<SessionEnv, "store" | "claim" | "release">
+  private readonly env: Omit<SessionEnv, "store" | "claim" | "release" | "replace">
   private readonly folders = new Map<string, { folder: string; notePath: string }>()
   private readonly sessions = new Map<string, MeetingSession>()
   private readonly loading = new Map<string, Promise<MeetingSession | undefined>>()
@@ -19,7 +19,7 @@ export class MeetingManager extends Events {
   private ready: Promise<void> | undefined
   active: MeetingSession | undefined
 
-  constructor(store: MeetingStore, env: Omit<SessionEnv, "store" | "claim" | "release">) {
+  constructor(store: MeetingStore, env: Omit<SessionEnv, "store" | "claim" | "release" | "replace">) {
     super()
     this.store = store
     this.env = env
@@ -44,7 +44,8 @@ export class MeetingManager extends Events {
     return ready
   }
 
-  private isMine(meta: MeetingMeta): boolean {
+  /** Whether this computer recorded the meeting last, as far as the meeting says. */
+  isMine(meta: MeetingMeta): boolean {
     return !meta.machine || meta.machine === this.env.machine()
   }
 
@@ -57,6 +58,7 @@ export class MeetingManager extends Events {
     return {
       ...this.env,
       store: this.store,
+      replace: (session) => this.replace(session),
       claim: (session) => {
         if (this.active && this.active !== session) return t("manager.busy", this.active.meta.title)
         this.active = session
@@ -100,10 +102,14 @@ export class MeetingManager extends Events {
       const entry = this.folders.get(id)
       if (!entry) return undefined
       const meta = await this.store.readMeta(entry.folder)
+      // Nothing is recording it here, or there would be a session. Its own computer's name on it: a sync brought back a state from before
+      // it was recovered. Otherwise another computer has it, also where an older version left no name.
+      if (meta.machine === this.env.machine() && (await MeetingSession.recover(this.store, meta))) await this.store.saveMeta(entry.folder, meta)
+      const elsewhere = ["recording", "paused", "stopping"].includes(meta.status)
       upgradeSummaries(meta)
       requeue(meta)
       const transcript = await this.store.readTranscript(this.store.path(entry.folder, transcriptFileName(meta)))
-      const session = new MeetingSession(this.sessionEnv(), entry.folder, meta, transcript, await MeetingSession.isElsewhere(this.store, meta, this.env.machine()))
+      const session = new MeetingSession(this.sessionEnv(), entry.folder, meta, transcript, elsewhere)
       session.on("change", () => this.trigger("session-change", session))
       this.sessions.set(id, session)
       // The stages of a meeting another computer recorded wait for that one, or for the user to ask for them here.
@@ -118,19 +124,39 @@ export class MeetingManager extends Events {
     }
   }
 
+  /** Synced files of meetings that were busy, to look at again once they are not. */
+  private readonly waiting = new Set<string>()
+
   /**
    * A file of the vault changed. When it is a meeting's and another computer wrote it, the meeting is read again: what is in memory is
-   * older, and saving it later would undo what was synced. "replaced" tells the cards. A meeting at work here keeps its own state.
+   * older, and saving it later would undo what was synced. A meeting at work here is looked at once it is done (see settle).
    */
   async refresh(path: string): Promise<void> {
     const folder = path.slice(0, path.lastIndexOf("/"))
     const session = [...this.sessions.values()].find((s) => s.folder === folder)
-    if (!session || session === this.active || session.busy) return
-    const meta = await this.store.readMeta(folder).catch(() => undefined)
-    // Half-synced or in conflict: it is looked at again when it next changes. The one in memory is this computer's latest word or later.
-    if (!meta || meta.id !== session.id || this.sessions.get(session.id) !== session || session.busy || session === this.active) return
-    if (session.elsewhere ? path.endsWith(".json") && meta.updatedAt === session.meta.updatedAt : !(meta.updatedAt > session.meta.updatedAt)) return
-    session.shutdown()
+    if (!session) return
+    const isMeta = path === this.store.path(folder, META_FILE)
+    if (!isMeta && path !== session.transcriptPath) return
+    if (session === this.active || session.busy) return void this.waiting.add(path)
+    // Half-synced or in conflict: it is looked at again when it next changes.
+    const stamp = await this.store.metaStamp(folder)
+    if (stamp === undefined) return
+    const changed = isMeta ? !session.knows(stamp) : !session.saysTheSame(await this.store.readTranscript(path))
+    if (session === this.active || session.busy) return void this.waiting.add(path)
+    if (changed) this.replace(session)
+  }
+
+  /** Looks again at what changed while its meeting was busy. */
+  settle(): void {
+    const paths = [...this.waiting]
+    this.waiting.clear()
+    for (const path of paths) void this.refresh(path).catch((error) => console.error("[meeting-live]", error))
+  }
+
+  /** Lets go of a session whose meeting has a newer state on disk; "replaced" tells the cards, which read it. */
+  private replace(session: MeetingSession): void {
+    if (this.sessions.get(session.id) !== session) return
+    session.retire()
     this.sessions.delete(session.id)
     this.trigger("replaced", session.id)
   }

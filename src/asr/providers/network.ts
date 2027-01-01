@@ -135,10 +135,14 @@ export function systemWebSocket(url: string, options: ClientOptions, resolveProx
   const createConnection = (_options: unknown, done: (error: Error | null, socket?: net.Socket) => void): undefined => {
     const { protocol, hostname, port } = new URL(http)
     const secure = protocol === "https:"
-    resolveProxy(http)
+    let timer: number | undefined
+    const unanswered = new Promise<string>((resolve) => (timer = window.setTimeout(() => resolve("DIRECT"), ROUTE_TIMEOUT_MS)))
+    Promise.race([resolveProxy(http), unanswered])
       .catch(() => "DIRECT")
+      .finally(() => window.clearTimeout(timer))
       .then((answer) => connect(parseRoutes(answer), hostname.replace(/^\[|\]$/g, ""), Number(port) || (secure ? 443 : 80), secure, opened))
-      .then((socket) => done(null, socket), (error: Error) => done(error))
+      // Node leaves the time limit of the handshake to whoever makes the connection.
+      .then((socket) => (socket.setTimeout(options.handshakeTimeout ?? 0), done(null, socket)), (error: Error) => done(error))
   }
   const socket = new WebSocket(url, { ...options, createConnection } as unknown as ClientOptions)
   // Given up while still on its way through a proxy: the socket does not know that connection yet, so it is closed here.

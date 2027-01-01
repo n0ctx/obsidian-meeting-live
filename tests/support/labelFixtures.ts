@@ -60,6 +60,7 @@ export function fakeSession(options: { settings?: Partial<MeetingLiveSettings>; 
   const env = {
     store: {
       path: (folder: string, name: string) => `${folder}/${name}`,
+      metaStamp: async () => undefined,
       saveMeta: async () => undefined,
       appendTranscript: async () => undefined,
       readTranscript: async () => options.transcript ?? TRANSCRIPT,

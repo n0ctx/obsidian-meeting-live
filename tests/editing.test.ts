@@ -74,6 +74,7 @@ function liveSession(t: TestContext, options: { speakers?: boolean; hotwords?: b
       appendTranscript: async (path: string, text: string) => void (files[path] = (files[path] ?? "") + text),
       readTranscript: async (path: string) => files[path] ?? "",
       write: async (path: string, text: string) => void (files[path] = text),
+      metaStamp: async () => undefined,
       saveMeta: async () => undefined,
       editNote: async () => undefined,
       readNote: async () => "",
