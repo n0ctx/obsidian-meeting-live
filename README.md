@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 A live meeting workspace that lives inside your Markdown notes. Record locally, transcribe in real time, get AI summaries every few minutes, and turn a meeting or an existing recording into structured notes. You bring your own speech recognition and language model accounts, added by picking a service and pasting its key; the plugin itself is free.
 
-Desktop only. Developed and tested on macOS; Windows and Linux are supported in code but have not been tested, so reports from those systems are welcome. Requires Obsidian 1.11.4 or later. The interface is in English or Simplified Chinese and follows Obsidian's language.
+Desktop only. Developed and tested on macOS, and tried on Linux with a simulated microphone; Windows is supported in code but has not been tested, so reports from there are welcome. Requires Obsidian 1.11.4 or later. The interface is in English or Simplified Chinese and follows Obsidian's language.
 
 ## Features
 
