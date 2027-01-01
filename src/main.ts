@@ -1,3 +1,4 @@
+import type { EditorView } from "@codemirror/view"
 import { MarkdownView, Notice, Plugin, TFile, debounce, normalizePath, requestUrl, type Editor } from "obsidian"
 import { inBackground } from "./background.ts"
 import { contextConsented, ensureConsentFor, ensureContextConsent, needsConsent, withLlmConsent, type Destination } from "./consent.ts"
@@ -17,6 +18,7 @@ import type { Utterance } from "./meeting/types.ts"
 import { DEFAULT_SETTINGS, llmConfig, loadSettings, storedSettings, type MeetingLiveSettings } from "./settings.ts"
 import { MeetingLiveSettingTab } from "./settingsTab.ts"
 import { JobBar } from "./ui/jobBar.ts"
+import { canHear, noteReplay } from "./ui/noteReplay.ts"
 import { TranscribeFileModal } from "./ui/transcribeFile.ts"
 import { TranscribeJobs } from "./ui/transcribeJob.ts"
 import { JOB_LANGUAGE, parseJobBlock, removeJobBlock } from "./asr/jobBlock.ts"
@@ -30,6 +32,9 @@ import { markSummarySection } from "./ui/summaryPanel.ts"
 
 const LEGACY_SUMMARY_FOCUS = `Focus on the questions discussed, decisions and conclusions, key numbers and dates, disagreements or uncertainties, and useful follow-up questions.`
 
+/** The CodeMirror view behind an editor, which Obsidian documents but does not type. */
+const editorView = (editor: Editor) => (editor as Editor & { cm?: EditorView }).cm
+
 export default class MeetingLivePlugin extends Plugin implements CardHost {
   override settings: MeetingLiveSettings = structuredClone(DEFAULT_SETTINGS)
   /** Keys of the previous settings shape, written back unchanged so a downgrade still finds its settings. */
@@ -37,6 +42,7 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
   manager!: MeetingManager
   private jobs!: TranscribeJobs
   private settingTab!: MeetingLiveSettingTab
+  private replay!: ReturnType<typeof noteReplay>
   /** Speech-context destinations the user declined since the plugin loaded, so a resumed meeting does not ask again. */
   private readonly declinedContext = new Set<string>()
 
@@ -84,6 +90,8 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
       ctx.addChild(new MeetingCard(el, this, parseBlockId(source), ctx))
     })
     this.registerEditorExtension(summaryMarkers)
+    this.replay = noteReplay(this.manager)
+    this.registerEditorExtension(this.replay.extension)
     this.registerMarkdownPostProcessor(markSummarySection)
     this.jobs = new TranscribeJobs(this.app, this.addStatusBarItem())
     this.registerInterval(window.setInterval(() => this.jobs.render(), 1000))
@@ -126,6 +134,8 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
             .setIcon("audio-lines")
             .onClick(() => view instanceof MarkdownView && inBackground(this.insertMeeting(editor, view))),
         )
+        const cm = editorView(editor)
+        if (cm && canHear(cm, this.manager)) menu.addItem((item) => item.setTitle(t("replay.hear")).setIcon("ear").onClick(() => inBackground(this.replay.hear(cm))))
       }),
     )
     this.app.workspace.onLayoutReady(() => {
@@ -283,6 +293,17 @@ export default class MeetingLivePlugin extends Plugin implements CardHost {
         const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file
         if (!file) return false
         if (!checking) this.openTranscribe(file)
+        return true
+      },
+    })
+    this.addCommand({
+      id: "hear-note",
+      name: t("cmd.hearNote"),
+      icon: "ear",
+      editorCheckCallback: (checking, editor) => {
+        const cm = editorView(editor)
+        if (!cm || !canHear(cm, this.manager)) return false
+        if (!checking) inBackground(this.replay.hear(cm))
         return true
       },
     })

@@ -65,6 +65,7 @@
 
 .ml-host,
 .ml-modal,
+.ml-replay,
 .ml-settings {
   --ml-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
   --ml-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
@@ -434,7 +435,7 @@
 
 .ml-pane-actions { display: flex; align-items: center; gap: 2px; }
 
-:is(.ml-card, .ml-modal) .ml-icon-btn {
+:is(.ml-card, .ml-modal, .ml-replay) .ml-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -450,7 +451,7 @@
   transition: background 120ms var(--ml-ease), color 120ms var(--ml-ease);
 }
 
-:is(.ml-card, .ml-modal) .ml-icon-btn:hover { background: var(--ml-hover); color: var(--ml-ink); }
+:is(.ml-card, .ml-modal, .ml-replay) .ml-icon-btn:hover { background: var(--ml-hover); color: var(--ml-ink); }
 .ml-icon-btn svg { width: 14px; height: 14px; }
 
 .ml-scroll {
@@ -750,7 +751,7 @@
   gap: 10px;
 }
 
-.ml-card .ml-play {
+:is(.ml-card, .ml-replay) .ml-play {
   display: grid;
   flex: none;
   place-items: center;
@@ -766,9 +767,9 @@
   transition: background 140ms var(--ml-ease), opacity 140ms var(--ml-ease);
 }
 
-.ml-card .ml-play:hover:not(:disabled) { background: var(--ml-primary-hover); }
+:is(.ml-card, .ml-replay) .ml-play:hover:not(:disabled) { background: var(--ml-primary-hover); }
 .ml-play:disabled { opacity: 0.3; cursor: default; }
-.ml-card .ml-play.is-error { background: var(--ml-warn); }
+:is(.ml-card, .ml-replay) .ml-play.is-error { background: var(--ml-warn); }
 .ml-play svg { width: 12px; height: 12px; fill: currentColor; stroke: none; }
 .ml-play:not(.is-playing) svg { margin-left: 1px; }
 
@@ -869,7 +870,7 @@
 
 .ml-track:not(.is-empty):hover .ml-track-hover { opacity: 1; }
 
-.ml-card .ml-rate {
+:is(.ml-card, .ml-replay) .ml-rate {
   flex: none;
   min-width: 42px;
   height: 26px;
@@ -884,7 +885,7 @@
   cursor: pointer;
 }
 
-.ml-card .ml-rate:is(:hover, :focus-visible) { border-color: var(--ml-line-strong); background: var(--ml-hover); color: var(--ml-ink); }
+:is(.ml-card, .ml-replay) .ml-rate:is(:hover, :focus-visible) { border-color: var(--ml-line-strong); background: var(--ml-hover); color: var(--ml-ink); }
 
 .ml-foot-row {
   display: flex;
@@ -1345,7 +1346,7 @@
 @keyframes ml-flash { 0%, 40% { background: var(--ml-accent-wash); } 100% { background: transparent; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .ml-card *, .ml-caption, .ml-caption *, .ml-statusbar, .ml-statusbar::before, .ml-jobbar * { animation: none !important; transition: none !important; }
+  .ml-card *, .ml-replay, .ml-replay *, .ml-hear, .ml-caption, .ml-caption *, .ml-statusbar, .ml-statusbar::before, .ml-jobbar * { animation: none !important; transition: none !important; }
 }
 
 /* ------------------------------------------------------------------ Summary panel
@@ -1774,3 +1775,89 @@
 .ml-voice-guess-head .ml-btn { margin-left: auto; }
 .ml-modal .ml-voices-few { margin: 10px 4px; }
 .ml-speakers-modal .ml-speakers-ask { margin-right: auto; }
+
+/* ------------------------------------------------------------------ Listening back from a note line */
+
+/* The time at the end of the cursor's line: faint until the pointer is on it. It takes no room, so a full line does not wrap for it and
+   the text below stays where it is; at the edge of a narrow pane it is moved back over the end of the line (noteReplay.ts). */
+.markdown-source-view .ml-hear {
+  position: absolute;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: auto;
+  margin: 4px 0 0 8px;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 5px;
+  background: var(--background-primary);
+  box-shadow: none;
+  color: var(--text-faint);
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  line-height: 1.4;
+  vertical-align: baseline;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.markdown-source-view .ml-hear:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+/* Easier to hit than it looks. */
+.ml-hear::before { position: absolute; inset: -6px -8px; content: ""; }
+.ml-hear-icon { display: inline-flex; }
+.ml-hear-icon svg { width: 9px; height: 9px; fill: currentColor; stroke: none; }
+
+.cm-tooltip.ml-replay {
+  z-index: var(--layer-popover);
+  width: min(560px, calc(100vw - 48px));
+  margin-top: 6px;
+  overflow: hidden;
+  border: 1px solid var(--ml-line-strong);
+  border-radius: var(--ml-radius);
+  background: var(--ml-ground);
+  box-shadow: var(--shadow-s);
+  color: var(--ml-ink);
+  font-family: var(--ml-sans);
+  font-size: 13px;
+  line-height: 1.6;
+  animation: ml-drop 160ms var(--ml-ease);
+}
+
+.ml-replay-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--ml-line); }
+.ml-replay-clock { font-family: var(--ml-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ml-replay-how { flex: 1; min-width: 0; color: var(--ml-ink-2); font-size: 12px; }
+
+.ml-replay-lines { max-height: 190px; padding: 6px 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ml-line-strong) transparent; }
+
+.ml-replay button.ml-replay-line {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  justify-content: start;
+  width: 100%;
+  height: auto;
+  padding: 3px 14px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ml-ink-2);
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.ml-replay button.ml-replay-line:is(:hover, :focus-visible) { background: var(--ml-hover); }
+.ml-replay button.ml-replay-line.is-playing { background: var(--ml-accent-wash); color: var(--ml-ink); }
+.ml-replay.is-silent button.ml-replay-line { cursor: default; }
+.ml-replay-ts { color: var(--ml-ink-3); font-family: var(--ml-mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ml-replay-said mark { background: none; color: var(--ml-accent); font-weight: 600; }
+.ml-replay-foot { padding: 8px 14px; border-top: 1px solid var(--ml-line); }
+.ml-replay-foot:empty { display: none; }
+.ml-replay-empty { padding: 2px 0; color: var(--ml-ink-3); font-size: 12px; }
+.ml-replay-lines .ml-replay-empty { padding: 4px 14px; }

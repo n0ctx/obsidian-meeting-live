@@ -251,3 +251,38 @@ test("resuming does not wait for a paused run to send its backlog: the unsent au
   await session.pause()
   await session.stop()
 })
+
+test("while a meeting runs, what is typed into its note gets its time; the questions written before have none", async (t) => {
+  let frames: (channels: Float32Array[]) => void = () => undefined
+  t.mock.method(AudioCapture, "open", async (_options: unknown, onFrames: typeof frames) => ((frames = onFrames), { sampleRate: 16000, channels: 1, deviceLabel: "", close: async () => undefined }))
+  t.mock.method(SegmentRecorder, "create", async () => ({ write: () => undefined, close: async () => undefined }))
+  let note = "今年收入？\n"
+  let modified: (path: string) => void = () => undefined
+  const base = setup(() => ({ id: "volc", name: "", connect: null, pacing: PACING }))
+  const store = { ...(base as unknown as { env: SessionEnv }).env.store, readNote: async () => note, onNoteModified: (fn: typeof modified) => ((modified = fn), () => (modified = () => undefined)) }
+  const session = setup(() => ({ id: "volc", name: "", connect: null, pacing: PACING }), { store: store as unknown as SessionEnv["store"] })
+  // Also when a check fails: a session left recording keeps the test run alive.
+  t.after(() => session.shutdown())
+  const type = async (text: string) => {
+    note = text
+    modified("访谈.md")
+    await settle()
+  }
+  await session.start()
+  await settle()
+  for (let i = 0; i < 90; i++) frames([new Float32Array(16000)])
+  await type("今年收入？三个亿左右\n")
+  assert.deepEqual(session.meta.typed, [[null, "今年收入？"], [90_000, "三个亿左右"], [null, "\n\n"]])
+  const times = session.meta.typed
+  await type("")
+  assert.equal(session.meta.typed, times, "a note that is not there for a moment costs no times")
+  note = "今年收入？三个亿左右\n"
+  modified("另一篇.md")
+  await session.stop()
+  await type("今年收入？三个亿左右\n会后想到的\n")
+  assert.equal(session.meta.typed?.length, 3, "nothing is timed once the meeting is over")
+  assert.deepEqual(session.momentOf(note, note.indexOf("三"), note.indexOf("右") + 1), { atMs: 70_000, by: "typed", score: 0 })
+  const edited = `后来在最前面加的一行\n${note}`
+  assert.deepEqual(session.momentOf(edited, edited.indexOf("三"), edited.indexOf("右") + 1), { atMs: 70_000, by: "typed", score: 0 }, "the note as it reads now counts")
+  assert.equal(session.momentOf(note, note.indexOf("会"), note.indexOf("到的") + 2), undefined)
+})

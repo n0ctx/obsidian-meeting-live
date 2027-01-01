@@ -1,5 +1,6 @@
 import type { Correction } from "../asr/corrections.ts"
 import { tr, uiLang, type Lang } from "../i18n/index.ts"
+import type { TypedRun } from "./noteTimes.ts"
 
 export type MeetingStatus = "idle" | "recording" | "paused" | "stopping" | "ended" | "interrupted"
 
@@ -199,6 +200,8 @@ export interface MeetingMeta {
   voiceStarts?: number[]
   speakers?: SpeakerName[]
   speakerGuesses?: SpeakerGuess[]
+  /** The user's own text in the note and when each stretch of it was typed (see noteTimes.ts). Absent for meetings recorded before 1.3. */
+  typed?: TypedRun[]
 }
 
 export function totalDuration(meta: MeetingMeta): number {

@@ -350,3 +350,7 @@ The AI summary in the note, a sibling of the card: same ground, hairline, 8px co
 - **Don't** use pill-shaped buttons or radii above 8px; circles are only for the play button, dots and the thumb.
 - **Don't** add uppercase labels, letter-spaced kickers or text sizes above the 15px title.
 - **Don't** add chips back into the header row of the expanded card; it clips the status pill at common note widths.
+
+### Listening back
+
+The time at the end of the cursor's line (`.ml-hear`) takes no room: the text never moves for it. It uses the theme's faint text colour, since it sits in the note, not in the card. The panel under the line (`.ml-replay`) uses the card's palette; the words the note and the sentence share are in the accent colour.

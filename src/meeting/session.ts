@@ -20,6 +20,8 @@ import type { MeetingLiveSettings } from "../settings.ts"
 import { dueCutoff, uncovered } from "./schedule.ts"
 import { placeCardHeading, placeSummary, rewordedTodos } from "./noteSummary.ts"
 import { noteLang } from "./labels.ts"
+import { findMoment, pastedAt, type Moment } from "./moments.ts"
+import { ownText, trackTyping, typedAt, type TypedRun } from "./noteTimes.ts"
 import { nameAt, nameContent, nameSpeakers, namedText, namesWithin, stretchOf, stretchStarts, voicesOf, withLegend, withNames, type Voice } from "./speakerNames.ts"
 import { acceptArrangement, isTopicStage, joinTopics, topicBoard, topicPieces, type BoardTopic } from "./topics.ts"
 import { meetingFile, movedPath, noteName, transcriptFileName, type MeetingStore } from "./store.ts"
@@ -127,6 +129,10 @@ export class MeetingSession extends Events {
   private vocabulary: NoteVocabulary | undefined
   private unwatchNote: (() => void) | undefined
   private noteTimer: number | undefined
+  /** Reads of the note for when it was written, one after the other. */
+  private tracking: Promise<void> = Promise.resolve()
+  /** The typing times laid over the note as it was last looked up, since every rest of the cursor asks. */
+  private laid: { typed: TypedRun[]; text: string; runs: TypedRun[] } | undefined
   /** The note's pairs the transcript was last corrected with, so an edit that leaves them as they were rewrites nothing. */
   private appliedPairs = ""
   /** Names speakers had before they were renamed, for finding ticked to-dos worded with them. */
@@ -486,11 +492,56 @@ export class MeetingSession extends Events {
   /** While the meeting is live, an edit of its note is read once the typing settles: new names for the next run, new pairs at once. */
   private watchNote(): void {
     if (this.unwatchNote) return
+    void this.trackNote(null)
     this.unwatchNote = this.env.store.onNoteModified((path) => {
       if (path !== this.meta.notePath) return
+      // At once, not when the typing settles: someone taking notes may not pause for minutes. During a pause it is where the meeting
+      // stands, since that is when people write down what was said last.
+      void this.trackNote(Math.round(this.durationMs))
       if (this.noteTimer) window.clearTimeout(this.noteTimer)
       this.noteTimer = window.setTimeout(() => void this.noteEdited(), NOTE_SETTLE_MS)
     })
+  }
+
+  /** Notes what the user has written since the note was last looked at as typed at `atMs`; null when it was there before. */
+  private trackNote(atMs: number | null): Promise<void> {
+    return (this.tracking = this.tracking.then(async () => {
+      try {
+        const before = this.meta.typed ?? []
+        const note = await this.env.store.readNote(this.meta.notePath)
+        // A note that is not there (moved, not synced yet) reads as empty; its times are kept for when it is back.
+        if (!note) return
+        const typed = trackTyping(before, ownText(note).text, atMs)
+        if (typed === before) return
+        this.meta.typed = typed
+        this.markDirty()
+      } catch (error) {
+        console.warn("[meeting-live] could not read the meeting note for when it was written", error)
+      }
+    }))
+  }
+
+  /**
+   * The moment of this meeting that the text between two offsets of the note is about: by its words, and by when it was written where
+   * that is known. Undefined when the text is not the user's own, or nothing that was said resembles it.
+   */
+  momentOf(note: string, from: number, to: number): Moment | undefined {
+    const own = ownText(note)
+    const [start, end] = [own.at(from), own.at(to)]
+    if (start === undefined || end === undefined) return undefined
+    const text = own.text.slice(start, end)
+    // What was typed since the last look (after the meeting, or on another computer) has no time.
+    const { typed } = this.meta
+    if (typed && (this.laid?.typed !== typed || this.laid.text !== own.text)) this.laid = { typed, text: own.text, runs: trackTyping(typed, own.text, null) }
+    const at = typed && typedAt(this.laid!.runs, start, end)
+    return findMoment(text, this.utterances, at ?? pastedAt(text, this.meta.segments))
+  }
+
+  /** Whether the audio at a position is on this computer: a vault may be synced without its recordings. */
+  async hasAudio(atMs: number): Promise<boolean> {
+    const segments = this.meta.segments.filter((s) => s.durationMs > 0)
+    const segment = segments.find((s) => atMs < s.startMs + s.durationMs) ?? segments[segments.length - 1]
+    return !!segment && this.env.store.exists(segment.file)
   }
 
   private stopWatchingNote(): void {
